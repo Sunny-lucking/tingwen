@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { HeaderActions } from '@peigexing/auth-kit/vue';
 import { useReaderStore } from '@/stores/reader';
+import { useToastStore } from '@/stores/toast';
 import { fmtClock, fmtCount, fmtDurText, rateLabel } from '@/lib/text';
 import VoiceSheet from '@/components/VoiceSheet.vue';
 import TimerSheet from '@/components/TimerSheet.vue';
@@ -10,6 +11,7 @@ import SpeedSheet from '@/components/SpeedSheet.vue';
 
 const router = useRouter();
 const reader = useReaderStore();
+const toast = useToastStore();
 
 const a = computed(() => reader.current);
 const voice = computed(() => reader.voice);
@@ -71,6 +73,11 @@ function openVoice() {
 
 function openTimer() {
   reader.timerSheetOpen = true;
+}
+
+function onToggleSaved() {
+  const on = reader.toggleSavedCurrent();
+  toast.push(on ? '已保存到文章库' : '已取消保存', on ? 'success' : 'info');
 }
 
 function goRecent() {
@@ -216,6 +223,9 @@ function goRecent() {
           </button>
           <button class="pchip" :class="{ on: reader.timerActive }" type="button" @click="openTimer">
             <svg class="ic"><use href="#i-clock" /></svg>{{ timerChipText }}
+          </button>
+          <button class="pchip" :class="{ on: a.saved }" type="button" :aria-pressed="a.saved" @click="onToggleSaved">
+            <svg class="ic"><use :href="a.saved ? '#i-bookmark-fill' : '#i-bookmark'" /></svg>{{ a.saved ? '已保存' : '保存文章' }}
           </button>
         </div>
 

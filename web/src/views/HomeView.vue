@@ -15,6 +15,8 @@ const toast = useToastStore();
 
 const pasteOpen = ref(false);
 const pasteHint = ref('');
+/** 文章列表筛选：全部 / 已保存 */
+const tab = ref<'all' | 'saved'>('all');
 
 interface RecentItem {
   a: Article;
@@ -77,6 +79,9 @@ function useSample() {
   handleText(SAMPLE_ARTICLE);
 }
 
+const savedCount = computed(() => reader.articles.filter((a) => a.saved).length);
+const list = computed(() => (tab.value === 'saved' ? recent.value.filter((it) => it.a.saved) : recent.value));
+
 function openRecent(a: Article) {
   const opened = reader.openFromList(a.id);
   if (!opened) {
@@ -84,6 +89,14 @@ function openRecent(a: Article) {
     return;
   }
   void router.push('/player');
+}
+
+/** 已保存列表里点「移除」：听过的取消保存（收听记录还在「全部」），没听过的直接移出文章库 */
+function removeSaved(it: RecentItem, e: Event) {
+  e.stopPropagation();
+  const r = reader.removeSaved(it.a.id);
+  if (r === 'unsaved') toast.push('已取消保存，收听记录还在「全部」里', 'info');
+  else if (r === 'removed') toast.push('已移出文章库', 'info');
 }
 </script>
 
@@ -121,28 +134,63 @@ function openRecent(a: Article) {
 
       <section id="recent" class="recent">
         <div class="rec-head">
-          <b>最近收听</b>
-          <span v-if="recent.length" class="muted tiny">共 {{ recent.length }} 篇</span>
+          <b>我的文章</b>
+          <div class="rec-tabs" role="tablist" aria-label="文章筛选">
+            <button type="button" role="tab" :aria-selected="tab === 'all'" :class="{ on: tab === 'all' }" @click="tab = 'all'">
+              全部<i>{{ recent.length }}</i>
+            </button>
+            <button type="button" role="tab" :aria-selected="tab === 'saved'" :class="{ on: tab === 'saved' }" @click="tab = 'saved'">
+              已保存<i>{{ savedCount }}</i>
+            </button>
+          </div>
         </div>
 
-        <div v-if="recent.length" class="rec-list">
-          <button v-for="(it, i) in recent" :key="it.a.id" type="button" class="rec" @click="openRecent(it.a)">
+        <div v-if="list.length" class="rec-list">
+          <div
+            v-for="(it, i) in list"
+            :key="it.a.id"
+            class="rec"
+            role="button"
+            tabindex="0"
+            @click="openRecent(it.a)"
+            @keydown.enter="openRecent(it.a)"
+          >
             <span class="rec-cover" :class="'c' + (i % 4)"><svg class="ic"><use href="#i-doc" /></svg></span>
             <span class="rec-main">
-              <span class="rec-t">{{ it.a.title }}</span>
+              <span class="rec-t">
+                <svg v-if="it.a.saved" class="rec-mark" aria-hidden="true"><use href="#i-bookmark-fill" /></svg>
+                <span class="rec-t-text">{{ it.a.title }}</span>
+              </span>
               <span class="rec-m">
                 <i class="rec-voice" :class="'v-' + it.voiceTone">{{ it.voiceName }}</i>
                 <span class="num">{{ it.timeText }}</span>
               </span>
               <span class="rec-bar"><i :style="{ width: Math.round(it.pct * 100) + '%' }"></i></span>
             </span>
-            <span class="rec-play" aria-hidden="true"><svg class="ic"><use href="#i-play" /></svg></span>
-          </button>
+            <button
+              v-if="tab === 'saved'"
+              class="rec-remove"
+              type="button"
+              :aria-label="`移除已保存的《${it.a.title}》`"
+              @click="removeSaved(it, $event)"
+            >
+              移除
+            </button>
+            <button class="rec-play" type="button" :aria-label="`收听《${it.a.title}》`" @click.stop="openRecent(it.a)">
+              <svg class="ic"><use href="#i-play" /></svg>
+            </button>
+          </div>
         </div>
 
         <div v-else class="rec-empty">
-          <p>还没有听过文章</p>
-          <span>把上面那段文字粘进来，片刻之后就能听到第一个声音</span>
+          <template v-if="tab === 'saved'">
+            <p>还没有保存的文章</p>
+            <span>在朗读设置或播放页点「保存文章」，想听的时候随时回来找它</span>
+          </template>
+          <template v-else>
+            <p>还没有听过文章</p>
+            <span>把上面那段文字粘进来，片刻之后就能听到第一个声音</span>
+          </template>
         </div>
       </section>
     </div>
@@ -309,17 +357,51 @@ function openRecent(a: Article) {
 
 .rec-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  gap: 10px;
   margin-top: 22px;
   padding: 0 2px 8px;
 }
 .rec-head b {
   font-size: 15px;
   font-weight: 700;
+  flex: none;
 }
-.tiny {
+.rec-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg-3);
+}
+.rec-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
   font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.rec-tabs button i {
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+.rec-tabs button.on {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 2px 6px rgba(20, 20, 30, 0.1);
+}
+.rec-tabs button.on i {
+  color: var(--brand-dark);
+  opacity: 1;
 }
 .rec-list {
   display: flex;
@@ -337,6 +419,7 @@ function openRecent(a: Article) {
   box-shadow: var(--sh1);
   text-align: left;
   width: 100%;
+  cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
 }
 .rec:hover {
@@ -380,9 +463,21 @@ function openRecent(a: Article) {
   display: block;
 }
 .rec-t {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 5px;
   font-size: 14px;
   font-weight: 600;
+  min-width: 0;
+}
+.rec-mark {
+  width: 13px;
+  height: 13px;
+  color: var(--brand);
+  flex: none;
+}
+.rec-t-text {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -420,6 +515,21 @@ function openRecent(a: Article) {
   border-radius: 2px;
   background: linear-gradient(90deg, #ff6b83, var(--brand));
   transition: width 0.4s ease;
+}
+.rec-remove {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.rec-remove:hover {
+  background: var(--brand-soft);
+  color: var(--brand-dark);
 }
 .rec-play {
   width: 34px;

@@ -44,7 +44,7 @@ export const api = {
   listArticles: () => request<{ articles: Article[] }>('/articles'),
   putArticle: (a: Article) =>
     request<{ ok: boolean }>(`/articles/${encodeURIComponent(a.id)}`, { method: 'PUT', body: a }),
-  patchProgress: (id: string, body: { progressSentence: number; voiceId: string; rate: number; updatedAt: number }) =>
+  patchProgress: (id: string, body: { progressSentence: number; voiceId: string; rate: number; saved?: boolean; updatedAt: number }) =>
     request<{ ok: boolean }>(`/articles/${encodeURIComponent(id)}/progress`, { method: 'PATCH', body }),
   deleteArticle: (id: string) => request<{ ok: boolean }>(`/articles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

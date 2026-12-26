@@ -26,6 +26,8 @@
       <symbol id="i-history" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 12a7.8 7.8 0 1 0 2.3-5.5" /><path d="M4.1 4.6V9h4.4" /><path d="M12 8.2v4l2.8 1.8" /></g></symbol>
       <symbol id="i-volume" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.6v4.8h3.2L12 18.4V5.6L7.2 9.6z" /><path d="M15.4 9.2a4 4 0 0 1 0 5.6M18 6.6a7.6 7.6 0 0 1 0 10.8" /></g></symbol>
       <symbol id="i-trash" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M9.6 7V4.8h4.8V7M7 7l.8 12.2h8.4L17 7" /></g></symbol>
+      <symbol id="i-bookmark" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M6.5 4.5h11v15.2l-5.5-4.1-5.5 4.1V4.5Z" /></symbol>
+      <symbol id="i-bookmark-fill" viewBox="0 0 24 24"><path fill="currentColor" d="M6.5 4.5h11v15.2l-5.5-4.1-5.5 4.1V4.5Z" /></symbol>
     </defs>
   </svg>
 </template>

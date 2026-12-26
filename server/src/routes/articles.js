@@ -36,6 +36,7 @@ function rowToArticle(row) {
     voiceId: row.voice_id,
     rate: Number(row.rate) || 1,
     progressSentence: Number(row.progress_sentence) || 0,
+    saved: !!Number(row.saved),
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0,
   };
@@ -57,10 +58,11 @@ function normalizeBody(id, body = {}) {
   const voiceId = VOICE_IDS.has(body.voiceId) ? body.voiceId : 'yujie';
   const rate = RATES.includes(Number(body.rate)) ? Number(body.rate) : 1;
   const progressSentence = Math.max(0, Math.min(5000, Number(body.progressSentence) || 0));
+  const saved = body.saved ? 1 : 0;
   const now = Date.now();
   const createdAt = Number(body.createdAt) > 0 ? Number(body.createdAt) : now;
   const updatedAt = Number(body.updatedAt) > 0 ? Number(body.updatedAt) : now;
-  return { id, title, source, paragraphs, charCount: totalChars, voiceId, rate, progressSentence, createdAt, updatedAt };
+  return { id, title, source, paragraphs, charCount: totalChars, voiceId, rate, progressSentence, saved, createdAt, updatedAt };
 }
 
 /** 拉取当前登录用户的全部文章（最多 50 篇） */
@@ -82,13 +84,13 @@ articlesApi.put(
   asyncRoute(async (req, res) => {
     const a = normalizeBody(req.params.id, req.body);
     await query(
-      `INSERT INTO tw_articles (id, user_id, title, source, paragraphs, char_count, voice_id, rate, progress_sentence, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO tw_articles (id, user_id, title, source, paragraphs, char_count, voice_id, rate, progress_sentence, saved, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
          title = VALUES(title), source = VALUES(source), paragraphs = VALUES(paragraphs), char_count = VALUES(char_count),
-         voice_id = VALUES(voice_id), rate = VALUES(rate), progress_sentence = VALUES(progress_sentence),
+         voice_id = VALUES(voice_id), rate = VALUES(rate), progress_sentence = VALUES(progress_sentence), saved = VALUES(saved),
          updated_at = GREATEST(updated_at, VALUES(updated_at))`,
-      [a.id, req.user.id, a.title, a.source, JSON.stringify(a.paragraphs), a.charCount, a.voiceId, a.rate, a.progressSentence, a.createdAt, a.updatedAt],
+      [a.id, req.user.id, a.title, a.source, JSON.stringify(a.paragraphs), a.charCount, a.voiceId, a.rate, a.progressSentence, a.saved, a.createdAt, a.updatedAt],
     );
     res.json({ ok: true, article: a });
   }),
@@ -105,11 +107,12 @@ articlesApi.patch(
     const progressSentence = Math.max(0, Math.min(5000, Number(req.body?.progressSentence) || 0));
     const voiceId = VOICE_IDS.has(req.body?.voiceId) ? req.body.voiceId : null;
     const rate = RATES.includes(Number(req.body?.rate)) ? Number(req.body.rate) : null;
+    const saved = typeof req.body?.saved === 'boolean' ? (req.body.saved ? 1 : 0) : null;
     const updatedAt = Number(req.body?.updatedAt) > 0 ? Number(req.body.updatedAt) : Date.now();
     await query(
-      `UPDATE tw_articles SET progress_sentence = ?, voice_id = COALESCE(?, voice_id), rate = COALESCE(?, rate), updated_at = ?
+      `UPDATE tw_articles SET progress_sentence = ?, voice_id = COALESCE(?, voice_id), rate = COALESCE(?, rate), saved = COALESCE(?, saved), updated_at = ?
        WHERE id = ? AND user_id = ?`,
-      [progressSentence, voiceId, rate, updatedAt, id, req.user.id],
+      [progressSentence, voiceId, rate, saved, updatedAt, id, req.user.id],
     );
     res.json({ ok: true });
   }),

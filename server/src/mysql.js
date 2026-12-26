@@ -45,6 +45,7 @@ const SCHEMA = [
     voice_id VARCHAR(32) NOT NULL DEFAULT 'yujie',
     rate DECIMAL(4,2) NOT NULL DEFAULT 1.00,
     progress_sentence INT NOT NULL DEFAULT 0,
+    saved TINYINT(1) NOT NULL DEFAULT 0,
     created_at BIGINT NOT NULL DEFAULT 0,
     updated_at BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (id, user_id),
@@ -52,11 +53,19 @@ const SCHEMA = [
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
+/** 可重复执行的加列（老库升级用；CREATE TABLE IF NOT EXISTS 不会给已存在的表补列） */
+async function ensureColumn(table, column, ddl) {
+  const [cols] = await getPool().query(`SHOW COLUMNS FROM ${table} LIKE ?`, [column]);
+  if (!cols.length) await getPool().query(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+}
+
 /** 启动时确保 tw_* 表存在（可重复执行） */
 export async function ensureSchema() {
   for (const sql of SCHEMA) {
     await getPool().query(sql);
   }
+  // v1.2「保存文章」：是否收藏（老库补列）
+  await ensureColumn('tw_articles', 'saved', 'saved TINYINT(1) NOT NULL DEFAULT 0 AFTER progress_sentence');
   await getPool().query('SELECT 1');
   dbReady = true;
 }

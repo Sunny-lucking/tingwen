@@ -132,7 +132,7 @@ export const useReaderStore = defineStore('reader', () => {
     saveJson(LS_SETTINGS, settings.value);
   }
 
-  function saveDraft() {
+  function persistDraft() {
     saveJson(LS_DRAFT, draft.value);
   }
 
@@ -166,7 +166,7 @@ export const useReaderStore = defineStore('reader', () => {
       const a = current.value;
       if (!a || !loggedIn()) return;
       void api
-        .patchProgress(a.id, { progressSentence: a.progress, voiceId: a.voiceId, rate: a.rate, updatedAt: a.updatedAt })
+        .patchProgress(a.id, { progressSentence: a.progress, voiceId: a.voiceId, rate: a.rate, saved: a.saved, updatedAt: a.updatedAt })
         .catch(() => undefined);
     }, 1200);
   }
@@ -209,26 +209,127 @@ export const useReaderStore = defineStore('reader', () => {
   function createDraft(raw: string): boolean {
     const parsed = parseArticle(raw);
     if (!parsed || parsed.charCount < 30) return false;
-    draft.value = { raw: raw.trim(), ...parsed, source: '粘贴内容', timerPreset: 'off' };
-    saveDraft();
+    draft.value = { raw: raw.trim(), ...parsed, source: '粘贴内容', timerPreset: 'off', savedId: null };
+    persistDraft();
     return true;
   }
 
   function setDraftTitle(title: string) {
     if (!draft.value) return;
     draft.value.title = title;
-    saveDraft();
+    persistDraft();
+    // 已经点过「保存文章」的草稿：标题改动同步到已保存的那篇文章
+    const sid = draft.value.savedId;
+    if (sid) {
+      const a = articles.value.find((x) => x.id === sid);
+      if (a) {
+        a.title = title.trim() || '未命名文章';
+        a.updatedAt = Date.now();
+        saveArticles();
+        void pushArticle(a);
+      }
+    }
   }
 
   function setDraftTimer(preset: TimerPreset) {
     if (!draft.value) return;
     draft.value.timerPreset = preset;
-    saveDraft();
+    persistDraft();
   }
 
   function discardDraft() {
     draft.value = null;
     saveJson(LS_DRAFT, null);
+  }
+
+  // ============================== 保存文章（收藏） ==============================
+  /**
+   * 把当前草稿保存进文章库（不进入播放页）；重复点只会更新同一篇
+   * 保存后的文章会出现在首页「已保存」，随时点开即可朗读
+   */
+  function saveDraft(): Article | null {
+    const d = draft.value;
+    if (!d) return null;
+    const now = Date.now();
+    const existing = d.savedId ? articles.value.find((x) => x.id === d.savedId) : null;
+    const a: Article = existing
+      ? {
+          ...existing,
+          title: d.title.trim() || '未命名文章',
+          source: d.source || '粘贴内容',
+          paragraphs: d.paragraphs,
+          charCount: d.charCount,
+          voiceId: voiceId.value,
+          rate: rate.value,
+          saved: true,
+          updatedAt: now,
+        }
+      : {
+          id: genId(),
+          title: d.title.trim() || '未命名文章',
+          source: d.source || '粘贴内容',
+          paragraphs: d.paragraphs,
+          charCount: d.charCount,
+          voiceId: voiceId.value,
+          rate: rate.value,
+          progress: 0,
+          saved: true,
+          createdAt: now,
+          updatedAt: now,
+        };
+    upsertArticle(a);
+    d.savedId = a.id;
+    persistDraft();
+    void pushArticle(a);
+    return a;
+  }
+
+  /** 取消草稿的保存：还没朗读过的直接移出文章库，听过则只取消收藏 */
+  function unsaveDraft() {
+    const d = draft.value;
+    if (!d?.savedId) return;
+    const a = articles.value.find((x) => x.id === d.savedId);
+    if (a) removeArticle(a.id);
+    d.savedId = null;
+    persistDraft();
+  }
+
+  /** 播放页里切换当前文章的「已保存」状态，返回切换后的状态 */
+  function toggleSavedCurrent(): boolean {
+    const a = current.value;
+    if (!a) return false;
+    a.saved = !a.saved;
+    a.updatedAt = Date.now();
+    saveArticles();
+    void pushArticle(a);
+    return a.saved;
+  }
+
+  /** 首页「已保存」里移除一篇：听过的取消收藏并保留收听记录，没听过的直接删掉 */
+  function removeSaved(id: string): 'unsaved' | 'removed' | null {
+    const a = articles.value.find((x) => x.id === id);
+    if (!a) return null;
+    if ((a.progress || 0) > 0) {
+      a.saved = false;
+      a.updatedAt = Date.now();
+      saveArticles();
+      void pushArticle(a);
+      return 'unsaved';
+    }
+    removeArticle(id);
+    return 'removed';
+  }
+
+  function removeArticle(id: string) {
+    const i = articles.value.findIndex((x) => x.id === id);
+    if (i === -1) return;
+    articles.value.splice(i, 1);
+    saveArticles();
+    if (currentId.value === id) {
+      currentId.value = null;
+      saveCurrent();
+    }
+    if (loggedIn()) void api.deleteArticle(id).catch(() => undefined);
   }
 
   // ============================== 播放引擎 ==============================
@@ -808,23 +909,36 @@ export const useReaderStore = defineStore('reader', () => {
     if (ss.length) loadCurrent(false);
   }
 
-  /** 「开始朗读」：把草稿存为文章并装载进播放器，返回文章 id */
+  /** 「开始朗读」：把草稿存为文章并装载进播放器，返回文章 id；草稿已「保存文章」过则复用同一篇 */
   function startReading(): string | null {
     const d = draft.value;
     if (!d) return null;
     const now = Date.now();
-    const a: Article = {
-      id: genId(),
-      title: d.title.trim() || '未命名文章',
-      source: d.source || '粘贴内容',
-      paragraphs: d.paragraphs,
-      charCount: d.charCount,
-      voiceId: voiceId.value,
-      rate: rate.value,
-      progress: 0,
-      createdAt: now,
-      updatedAt: now,
-    };
+    const existing = d.savedId ? articles.value.find((x) => x.id === d.savedId) : null;
+    const a: Article = existing
+      ? {
+          ...existing,
+          title: d.title.trim() || '未命名文章',
+          source: d.source || '粘贴内容',
+          paragraphs: d.paragraphs,
+          charCount: d.charCount,
+          voiceId: voiceId.value,
+          rate: rate.value,
+          updatedAt: now,
+        }
+      : {
+          id: genId(),
+          title: d.title.trim() || '未命名文章',
+          source: d.source || '粘贴内容',
+          paragraphs: d.paragraphs,
+          charCount: d.charCount,
+          voiceId: voiceId.value,
+          rate: rate.value,
+          progress: 0,
+          saved: false,
+          createdAt: now,
+          updatedAt: now,
+        };
     upsertArticle(a);
     currentId.value = a.id;
     saveCurrent();
@@ -868,6 +982,7 @@ export const useReaderStore = defineStore('reader', () => {
       if (typeof a.charCount !== 'number') a.charCount = a.paragraphs.join('').length;
       if (!isRate(a.rate)) a.rate = 1;
       if (typeof a.progress !== 'number') a.progress = 0;
+      if (typeof a.saved !== 'boolean') a.saved = false;
       if (!voiceById(a.voiceId)) a.voiceId = 'yujie';
       a.voiceId = voiceById(a.voiceId).id;
     }
@@ -907,7 +1022,8 @@ export const useReaderStore = defineStore('reader', () => {
     current, sentences, paragraphs, totalChars, totalSec, progressRatio, voice, timerActive, recent,
     // actions
     sentencesFor, pullFromServer,
-    createDraft, setDraftTitle, setDraftTimer, discardDraft, startReading, openArticle, openFromList,
+    createDraft, setDraftTitle, setDraftTimer, discardDraft, saveDraft, unsaveDraft, toggleSavedCurrent, removeSaved,
+    startReading, openArticle, openFromList,
     play, pause, toggle, next, prev, nextPara, prevPara, seekToSec, seekBy, seekRatio,
     setRate, setVoice, previewVoice, stopPreview,
     setTimer, continueWithTimer, dismissDialog, replay,

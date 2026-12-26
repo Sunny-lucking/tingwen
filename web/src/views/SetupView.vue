@@ -23,6 +23,11 @@ const title = computed({
 });
 const previewParas = computed(() => (reader.draft?.paragraphs || []).slice(0, 2));
 const preset = computed<TimerPreset>(() => reader.draft?.timerPreset ?? 'off');
+/** 当前草稿是否已经「保存文章」进文章库 */
+const saved = computed(() => {
+  const id = reader.draft?.savedId;
+  return !!id && reader.articles.some((x) => x.id === id && x.saved);
+});
 
 const timerChips: { key: TimerPreset; label: string; clock?: boolean }[] = [
   { key: 'off', label: '不开启', clock: true },
@@ -56,6 +61,17 @@ function discard() {
 
 function onPickTimer(p: TimerPreset) {
   reader.setDraftTimer(p);
+}
+
+function toggleSave() {
+  if (!reader.draft) return;
+  if (saved.value) {
+    reader.unsaveDraft();
+    toast.push('已取消保存', 'info');
+    return;
+  }
+  const a = reader.saveDraft();
+  if (a) toast.push('已保存到文章库，可在首页「已保存」里找到', 'success');
 }
 
 function previewVoice() {
@@ -177,7 +193,10 @@ function start() {
       </div>
 
       <div class="foot">
-        <button class="btn-pri lg block" type="button" @click="start">
+        <button class="save-btn" :class="{ on: saved }" type="button" :aria-pressed="saved" @click="toggleSave">
+          <svg class="ic"><use :href="saved ? '#i-bookmark-fill' : '#i-bookmark'" /></svg>{{ saved ? '已保存' : '保存文章' }}
+        </button>
+        <button class="btn-pri lg" type="button" @click="start">
           <svg class="ic"><use href="#i-play" /></svg>开始朗读
         </button>
       </div>
@@ -440,10 +459,51 @@ function start() {
 .foot {
   margin-top: 22px;
   padding-bottom: 10px;
+  display: flex;
+  gap: 10px;
+}
+.foot .btn-pri {
+  flex: 1;
+  height: 52px;
+  padding: 0 18px;
+  font-size: 16px;
 }
 .foot .btn-pri .ic {
   width: 19px;
   height: 19px;
+}
+.save-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 52px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line-2);
+  background: #fff;
+  color: var(--ink-2);
+  font-size: 14.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+.save-btn .ic {
+  width: 17px;
+  height: 17px;
+}
+.save-btn:hover {
+  border-color: var(--brand);
+  color: var(--brand-dark);
+}
+.save-btn:active {
+  transform: scale(0.975);
+}
+.save-btn.on {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand-dark);
 }
 
 /* 全文弹层 */

@@ -29,6 +29,8 @@ export interface Article {
   rate: number;
   /** 断点：上次读到的句子序号（0 起） */
   progress: number;
+  /** 是否已收藏（「保存文章」）：保存在文章库里、首页「已保存」可筛出来 */
+  saved: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -47,4 +49,6 @@ export interface Draft extends ParsedArticle {
   raw: string;
   source: string;
   timerPreset: TimerPreset;
+  /** 在朗读设置页点过「保存文章」后，对应的文章 id（再点「开始朗读」复用这篇，不重复入库） */
+  savedId?: string | null;
 }

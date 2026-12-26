@@ -7,13 +7,16 @@
 - 高保真设计稿：`../QwenWorkCN/workspace/听文-高保真设计.html`（8 屏设计 + 规范）
 - 实机截图：`C:\Users\93477\AppData\Roaming\QwenWorkCN\workspace\听文-实机截图\`
 
+> **v1.2 新增「保存文章」**：粘贴后不必马上听，可以在朗读设置页底部点「保存文章」直接存进文章库（只保存不朗读）；播放页底部胶囊也能随时「保存文章 / 已保存」切换；首页列表升级为「我的文章」，带「全部 / 已保存」筛选，已保存的行带书签标记；「已保存」里可点「移除」（听过的取消收藏并保留收听记录，没听过的直接移出文章库）。同一篇先保存再点「开始朗读」会复用同一篇，不会重复入库；`tw_articles` 新增 `saved` 列（`ensureColumn` 自动给线上老库补列），PUT / PATCH 同步 `saved`。
+>
 > **v1.1 头部换成与小账本同款的共享头部**：`web/src/components/AppHeader.vue` 已移除，改用 `@peigexing/auth-kit/vue` 的共享 `AppHeader`（源码在 `D:\study\shared-auth\src\vue`）——左侧是听文声波 logo 插槽 +「听文」+ 副标题「把文章读给你听」；右侧保留「最近 N 篇」胶囊，并新增「任意门」探索菜单（手机底部抽屉 / 桌面右侧展开，含小账本、每日健身打卡、听文等）与游客「登录」文字 / 已登录头像（→ 主站 `/me`），不再在头部显示 AuthButton；播放页 `PlayerView` 顶部右侧的 AuthButton 也换成共享 `HeaderActions`。
 
 ## 功能
 
 | 模块 | 说明 |
 | --- | --- |
-| 首页 | 从剪贴板一键粘贴 / 手动粘贴（底部面板）/ 示例文章；最近收听带音色标签与进度条，点一下从断点续听 |
+| 首页 | 从剪贴板一键粘贴 / 手动粘贴（底部面板）/ 示例文章；「我的文章」列表带「全部 / 已保存」筛选、音色标签、书签标记与进度条，点一下从断点续听 |
+| 保存文章 | 朗读设置页底部「保存文章 / 已保存」、播放页胶囊「保存文章 / 已保存」都可一键收藏；只保存不朗读也会进文章库；首页「已保存」可筛选与「移除」；先保存再朗读复用同一篇 |
 | 粘贴清洗 | 自动识别首行标题、按行分段、按中文标点切句；单段长文自动按 4 句分自然段；< 30 字提示 |
 | 朗读设置 | 改标题、字数与预计时长（字数 ÷ 260 ÷ 语速）、正文预览（查看全文）、12 种音色（试听 + 选择）、5 档语速、定时预设 |
 | 播放页 | 声波球随播放起伏；当前句柔红高亮、已读变灰；上一段 / ±15 秒 / 播放暂停 / 下一段；拖动进度条跳转；换音色不丢进度；移动端单列 + 桌面端「左正文 + 右播放卡片」 |
@@ -108,7 +111,7 @@ CREATE TABLE IF NOT EXISTS tw_articles (
   id VARCHAR(64), user_id VARCHAR(64),
   title VARCHAR(120), source VARCHAR(60), paragraphs JSON,
   char_count INT, voice_id VARCHAR(32), rate DECIMAL(4,2),
-  progress_sentence INT, created_at BIGINT, updated_at BIGINT,
+  progress_sentence INT, saved TINYINT(1) DEFAULT 0, created_at BIGINT, updated_at BIGINT,
   PRIMARY KEY (id, user_id), INDEX idx_tw_articles_user (user_id, updated_at)
 );
 ```
