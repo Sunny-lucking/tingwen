@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 import { useReaderStore } from '@/stores/reader';
 import { useToastStore } from '@/stores/toast';
 import { SAMPLE_ARTICLE } from '@/lib/samples';
-import { voiceById } from '@/lib/voices';
+import { VOICES, voiceById } from '@/lib/voices';
 import { estSeconds, fmtClock, fmtDurText } from '@/lib/text';
 import PasteSheet from '@/components/PasteSheet.vue';
 import type { Article } from '@/types';
@@ -15,6 +15,7 @@ const toast = useToastStore();
 
 const pasteOpen = ref(false);
 const pasteHint = ref('');
+const voiceCount = VOICES.length;
 /** 文章列表筛选：全部 / 已保存 */
 const tab = ref<'all' | 'saved'>('all');
 
@@ -127,7 +128,7 @@ function removeSaved(it: RecentItem, e: Event) {
       </section>
 
       <div class="feats fade-up">
-        <span><svg class="ic"><use href="#i-volume" /></svg>12 种音色</span>
+        <span><svg class="ic"><use href="#i-volume" /></svg>{{ voiceCount }} 种音色</span>
         <span><svg class="ic"><use href="#i-clock" /></svg>定时关闭</span>
         <span><svg class="ic"><use href="#i-spark" /></svg>断点续听</span>
       </div>

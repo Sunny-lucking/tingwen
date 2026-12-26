@@ -51,7 +51,7 @@ function escapeXml(text) {
 
 export function cacheKey(voice, text) {
   return createHash('sha1')
-    .update(`${voice.id}|${voice.engine}|${voice.rate}|${voice.pitch}|${text}`)
+    .update(`${voice.id}|${voice.engine}|${voice.rate}|${voice.pitch}|${voice.volume || ''}|${text}`)
     .digest('hex');
 }
 
@@ -101,7 +101,9 @@ async function getInstance(engine) {
 async function synthesizeOnce(voice, text) {
   const inst = await getInstance(voice.engine);
   try {
-    const { audioStream } = inst.toStream(escapeXml(text), { rate: voice.rate, pitch: voice.pitch });
+    const prosody = { rate: voice.rate, pitch: voice.pitch };
+    if (voice.volume) prosody.volume = voice.volume;
+    const { audioStream } = inst.toStream(escapeXml(text), prosody);
     const chunks = [];
     let streamErr = null;
     await new Promise((resolve, reject) => {

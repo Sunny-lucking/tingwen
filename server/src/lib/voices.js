@@ -66,6 +66,40 @@ export const VOICES = [
     tags: ['江湖气', '抑扬顿挫', '有画面'], desc: '一开口就是老江湖', badge: '特色', categories: ['播报'],
     engine: 'zh-CN-YunjianNeural', rate: '+4%', pitch: '-4Hz',
   },
+
+  // ===================== 情感音色（v1.3 新增，category = 情感） =====================
+  // Edge 免费接口不支持 mstts:express-as / 行内语气标记（实测会被上游直接断开），
+  // 所以「有感情」靠三件事做出来：换更合适的基础声线（如台湾腔晓臻）+ 更大胆的语速/音高/音量档位。
+  {
+    id: 'taiwan', name: '台式软语', char: '台', tone: 'taiwan', gender: 'female',
+    tags: ['软糯', '文艺', '慵懒'], desc: '温柔慵懒的台式文艺腔，读散文像在耳边念诗', badge: '新', categories: ['情感'],
+    engine: 'zh-TW-HsiaoChenNeural', rate: '-2%', pitch: '+6Hz',
+  },
+  {
+    id: 'yuanqi', name: '元气少女', char: '元', tone: 'yuanqi', gender: 'female',
+    tags: ['活泼', '明朗', '有朝气'], desc: '一开口就是晴天，适合轻松随笔', badge: null, categories: ['情感'],
+    engine: 'zh-CN-XiaoyiNeural', rate: '+8%', pitch: '+14Hz', volume: '+10%',
+  },
+  {
+    id: 'yexi', name: '夜听治愈', char: '夜', tone: 'yexi', gender: 'female',
+    tags: ['低语', '陪伴', '治愈'], desc: '深夜电台，慢慢说给你听', badge: '新', categories: ['情感', '助眠'],
+    engine: 'zh-CN-XiaoxiaoNeural', rate: '-20%', pitch: '-2Hz', volume: '-12%',
+  },
+  {
+    id: 'shenqing', name: '深情女声', char: '深', tone: 'shenqing', gender: 'female',
+    tags: ['深情', '慢节奏', '有故事'], desc: '像在耳边念一封旧信', badge: null, categories: ['情感'],
+    engine: 'zh-CN-XiaoxiaoNeural', rate: '-14%', pitch: '-8Hz', volume: '-6%',
+  },
+  {
+    id: 'shennan', name: '深情男声', char: '情', tone: 'shennan', gender: 'male',
+    tags: ['低沉', '温柔', '电台感'], desc: '像在电话那头轻声讲故事', badge: null, categories: ['情感'],
+    engine: 'zh-CN-YunxiNeural', rate: '-12%', pitch: '-12Hz', volume: '-8%',
+  },
+  {
+    id: 'jiqing', name: '激情讲述', char: '燃', tone: 'jiqing', gender: 'male',
+    tags: ['激昂', '铿锵', '有起伏'], desc: '讲到动情处，让人起鸡皮疙瘩', badge: '新', categories: ['情感'],
+    engine: 'zh-CN-YunjianNeural', rate: '+6%', pitch: '+10Hz', volume: '+14%',
+  },
 ];
 
 export const VOICE_MAP = new Map(VOICES.map((v) => [v.id, v]));
@@ -77,5 +111,5 @@ export function previewText(voice) {
 
 /** 返回给前端的音色信息（不暴露底层引擎与调参） */
 export function publicVoices() {
-  return VOICES.map(({ engine, rate, pitch, ...rest }) => rest);
+  return VOICES.map(({ engine, rate, pitch, volume, ...rest }) => rest);
 }

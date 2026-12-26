@@ -17,6 +17,14 @@ export const VOICES: Voice[] = [
   { id: 'shaonian', name: '少年男声', char: '年', tone: 'shaonian', gender: 'male', tags: ['清亮', '朝气', '弟弟感'], desc: '少年音，干净利落', badge: null, categories: [] },
   { id: 'bobao', name: '新闻播报', char: '播', tone: 'bobao', gender: 'male', tags: ['标准', '清晰', '字正腔圆'], desc: '新闻联播同款腔调', badge: null, categories: ['播报'] },
   { id: 'pingshu', name: '评书旁白', char: '书', tone: 'pingshu', gender: 'male', tags: ['江湖气', '抑扬顿挫', '有画面'], desc: '一开口就是老江湖', badge: '特色', categories: ['播报'] },
+
+  // ===== 情感音色（v1.3）：换更合适的基础声线 + 更大胆的语速 / 音高 / 音量档位，说话更有情绪 =====
+  { id: 'taiwan', name: '台式软语', char: '台', tone: 'taiwan', gender: 'female', tags: ['软糯', '文艺', '慵懒'], desc: '温柔慵懒的台式文艺腔，读散文像在耳边念诗', badge: '新', categories: ['情感'] },
+  { id: 'yuanqi', name: '元气少女', char: '元', tone: 'yuanqi', gender: 'female', tags: ['活泼', '明朗', '有朝气'], desc: '一开口就是晴天，适合轻松随笔', badge: null, categories: ['情感'] },
+  { id: 'yexi', name: '夜听治愈', char: '夜', tone: 'yexi', gender: 'female', tags: ['低语', '陪伴', '治愈'], desc: '深夜电台，慢慢说给你听', badge: '新', categories: ['情感', '助眠'] },
+  { id: 'shenqing', name: '深情女声', char: '深', tone: 'shenqing', gender: 'female', tags: ['深情', '慢节奏', '有故事'], desc: '像在耳边念一封旧信', badge: null, categories: ['情感'] },
+  { id: 'shennan', name: '深情男声', char: '情', tone: 'shennan', gender: 'male', tags: ['低沉', '温柔', '电台感'], desc: '像在电话那头轻声讲故事', badge: null, categories: ['情感'] },
+  { id: 'jiqing', name: '激情讲述', char: '燃', tone: 'jiqing', gender: 'male', tags: ['激昂', '铿锵', '有起伏'], desc: '讲到动情处，让人起鸡皮疙瘩', badge: '新', categories: ['情感'] },
 ];
 
 export const VOICE_MAP = new Map(VOICES.map((v) => [v.id, v]));
@@ -32,6 +40,7 @@ export function previewText(v: Voice): string {
 
 export const VOICE_TABS = [
   { key: 'all', label: '全部' },
+  { key: 'emotion', label: '情感' },
   { key: 'female', label: '女声' },
   { key: 'male', label: '男声' },
   { key: 'sleep', label: '助眠' },
@@ -42,6 +51,7 @@ export type VoiceTabKey = (typeof VOICE_TABS)[number]['key'];
 
 export function filterVoices(tab: VoiceTabKey): Voice[] {
   if (tab === 'all') return VOICES;
+  if (tab === 'emotion') return VOICES.filter((v) => v.categories.includes('情感'));
   if (tab === 'female') return VOICES.filter((v) => v.gender === 'female');
   if (tab === 'male') return VOICES.filter((v) => v.gender === 'male');
   if (tab === 'sleep') return VOICES.filter((v) => v.categories.includes('助眠'));

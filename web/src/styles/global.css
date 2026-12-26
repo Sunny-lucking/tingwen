@@ -192,6 +192,13 @@ img { max-width: 100%; display: block; }
 .v-shaonian { background: #e2f5f6; color: #0f8a94; }
 .v-bobao { background: #e2f3f8; color: #0e86a8; }
 .v-pingshu { background: #f1ece3; color: #8a6a3b; }
+/* 情感音色（v1.3） */
+.v-taiwan { background: #eef1ff; color: #5a67d8; }
+.v-yuanqi { background: #fff4dc; color: #d98a00; }
+.v-yexi { background: #e8eefc; color: #3b5ba9; }
+.v-shenqing { background: #f4e9ff; color: #8a4fd8; }
+.v-shennan { background: #e6eef8; color: #35578c; }
+.v-jiqing { background: #ffe9e0; color: #e2542c; }
 
 /* ------------------------------ 底部弹层 ------------------------------ */
 .sheet-mask {

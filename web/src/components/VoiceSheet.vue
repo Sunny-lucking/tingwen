@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useReaderStore } from '@/stores/reader';
-import { VOICE_TABS, filterVoices, voiceById, type VoiceTabKey } from '@/lib/voices';
+import { VOICES, VOICE_TABS, filterVoices, voiceById, type VoiceTabKey } from '@/lib/voices';
 
 const emit = defineEmits<{ (e: 'close'): void }>();
 
 const reader = useReaderStore();
+const total = VOICES.length;
 const tab = ref<VoiceTabKey>('all');
 /** 面板里「选中」的候选音色，点底部按钮才真正应用 */
 const chosen = ref(reader.voiceId);
@@ -39,7 +40,7 @@ function confirm() {
         <div class="sh-head">
           <div>
             <h3>选择音色</h3>
-            <p>12 种声音，总有一种对味</p>
+            <p>{{ total }} 种声音，总有一种对味</p>
           </div>
           <button class="iconbtn" type="button" aria-label="关闭" @click="close">
             <svg class="ic"><use href="#i-x" /></svg>
