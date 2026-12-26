@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { AuthButton } from '@peigexing/auth-kit/vue';
+import { HeaderActions } from '@peigexing/auth-kit/vue';
 import { useReaderStore } from '@/stores/reader';
 import { fmtClock, fmtCount, fmtDurText, rateLabel } from '@/lib/text';
 import VoiceSheet from '@/components/VoiceSheet.vue';
@@ -92,7 +92,7 @@ function goRecent() {
           <svg class="ic"><use href="#i-headphone" /></svg>最近收听
         </button>
         <RouterLink to="/" class="btn-pri sm"><svg class="ic"><use href="#i-paste" /></svg>粘贴新文章</RouterLink>
-        <AuthButton />
+        <HeaderActions me-to="/me" me-external />
       </div>
     </header>
 

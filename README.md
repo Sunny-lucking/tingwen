@@ -7,6 +7,8 @@
 - 高保真设计稿：`../QwenWorkCN/workspace/听文-高保真设计.html`（8 屏设计 + 规范）
 - 实机截图：`C:\Users\93477\AppData\Roaming\QwenWorkCN\workspace\听文-实机截图\`
 
+> **v1.1 头部换成与小账本同款的共享头部**：`web/src/components/AppHeader.vue` 已移除，改用 `@peigexing/auth-kit/vue` 的共享 `AppHeader`（源码在 `D:\study\shared-auth\src\vue`）——左侧是听文声波 logo 插槽 +「听文」+ 副标题「把文章读给你听」；右侧保留「最近 N 篇」胶囊，并新增「任意门」探索菜单（手机底部抽屉 / 桌面右侧展开，含小账本、每日健身打卡、听文等）与游客「登录」文字 / 已登录头像（→ 主站 `/me`），不再在头部显示 AuthButton；播放页 `PlayerView` 顶部右侧的 AuthButton 也换成共享 `HeaderActions`。
+
 ## 功能
 
 | 模块 | 说明 |
@@ -21,6 +23,7 @@
 | 读完弹窗 | 自然读完或「播完本篇」到点：本篇已读完 → 再听一遍 / 返回首页 |
 | 断点与同步 | 本地 `localStorage` 保存文章库（最多 30 篇）、音色、语速、断点；登录后与 `tw_articles` 双向合并（同一 id 取 `updatedAt` 较新的一份） |
 | 后台 | 媒体会话（锁屏 / 耳机控制条的播放、暂停、上一段、下一段、±15 秒） |
+| 头部（共享组件） | 小账本同款 `AppHeader`：声波 logo + 听文 + 副标题「把文章读给你听」；右侧「最近 N 篇」+ 任意门 + 登录 / 头像（→ 主站 `/me`） |
 
 ## 技术栈
 
@@ -45,7 +48,7 @@ tingwen/
    ├─ lib/text.ts          # 清洗、切句、时长估算、格式化
    ├─ lib/voices.ts        # 音色展示表（与 server 同 id）
    ├─ stores/reader.ts     # 核心：文章库、播放引擎、定时、断点、同步
-   ├─ components/          # AppHeader、VoiceSheet、TimerSheet、SpeedSheet、PasteSheet、ReaderDialog、ToastStack
+   ├─ components/          # VoiceSheet、TimerSheet、SpeedSheet、PasteSheet、ReaderDialog、ToastStack（头部改用 @peigexing/auth-kit/vue 的共享 AppHeader / HeaderActions）
    └─ views/               # HomeView、SetupView、PlayerView
 ```
 
