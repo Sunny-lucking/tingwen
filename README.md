@@ -1,0 +1,158 @@
+# 听文（tingwen）
+
+> 粘贴一篇文章 → 挑一个喜欢的声音 → 设好自动关闭的时间 → 闭上眼睛听。
+
+「听文」是一个语音朗读 Web 应用：把公众号、网页、备忘录里的文字复制粘贴进来，选御姐音、萝莉音等 12 种音色，用真实人声逐句朗读并高亮跟随；支持 5 / 15 / 30 / 60 分钟、自定义、播完本篇等定时关闭，到点自动暂停并保留断点。视觉沿用「培歌行」主题（珊瑚红 `#ff2b4e`、白底、大圆角），登录复用主站统一 SSO（可选，匿名也能完整使用）。
+
+- 高保真设计稿：`../QwenWorkCN/workspace/听文-高保真设计.html`（8 屏设计 + 规范）
+- 实机截图：`C:\Users\93477\AppData\Roaming\QwenWorkCN\workspace\听文-实机截图\`
+
+## 功能
+
+| 模块 | 说明 |
+| --- | --- |
+| 首页 | 从剪贴板一键粘贴 / 手动粘贴（底部面板）/ 示例文章；最近收听带音色标签与进度条，点一下从断点续听 |
+| 粘贴清洗 | 自动识别首行标题、按行分段、按中文标点切句；单段长文自动按 4 句分自然段；< 30 字提示 |
+| 朗读设置 | 改标题、字数与预计时长（字数 ÷ 260 ÷ 语速）、正文预览（查看全文）、12 种音色（试听 + 选择）、5 档语速、定时预设 |
+| 播放页 | 声波球随播放起伏；当前句柔红高亮、已读变灰；上一段 / ±15 秒 / 播放暂停 / 下一段；拖动进度条跳转；换音色不丢进度；移动端单列 + 桌面端「左正文 + 右播放卡片」 |
+| 音色 | 12 种：御姐音、萝莉音、少女音、温柔女声、知性女声、甜心女声、青年男声、大叔音、磁性男声、少年男声、新闻播报、评书旁白；支持分类筛选与试听（试听统一念「你好呀，我是××音，接下来由我读给你听」） |
+| 语速 | 0.75x / 1.0x / 1.25x / 1.5x / 2.0x，`audio.playbackRate` 即时生效、不重置进度 |
+| 定时关闭 | 5 / 15 / 30 / 60 分钟（各配场景提示）+ 播完本篇 + 不开启 + 自定义（1–180，步进 5）；开启后顶栏倒计时胶囊 + 底部 chip + toast；到点自动暂停并弹「断点卡片」（继续播放 15 分钟 / 今晚就到这） |
+| 读完弹窗 | 自然读完或「播完本篇」到点：本篇已读完 → 再听一遍 / 返回首页 |
+| 断点与同步 | 本地 `localStorage` 保存文章库（最多 30 篇）、音色、语速、断点；登录后与 `tw_articles` 双向合并（同一 id 取 `updatedAt` 较新的一份） |
+| 后台 | 媒体会话（锁屏 / 耳机控制条的播放、暂停、上一段、下一段、±15 秒） |
+
+## 技术栈
+
+- 前端：Vue 3 + Vite + TypeScript + Pinia + vue-router（`web/`）
+- 后端：Node.js（>= 18）+ Express + mysql2（`server/`），ESM
+- 登录：`@peigexing/auth-kit`（`file:../../shared-auth`），Cookie `p_session` 由主站校验
+- 语音合成：`msedge-tts`（Microsoft Edge Read Aloud，免 Key）
+- 数据库：共用主站 MySQL `peigexing` 库，只新建 `tw_articles`
+
+```
+tingwen/
+├─ package.json            # npm workspaces（server + web）
+├─ .env.example            # 环境变量示例（复制为 .env）
+├─ scripts/deploy.py       # 华为云部署脚本（deploy / inspect / nginx）
+├─ server/src/
+│  ├─ index.js             # 入口：/tw/api 路由、/tw/ 静态托管与 SPA 回退
+│  ├─ config.js / mysql.js
+│  ├─ lib/voices.js        # 12 种音色表（底层语音 + 语速/音高偏移）
+│  ├─ lib/tts.js           # 合成 + 长连接复用 + 队列 + 重试 + 磁盘缓存
+│  └─ routes/tts.js, routes/articles.js
+└─ web/src/
+   ├─ lib/text.ts          # 清洗、切句、时长估算、格式化
+   ├─ lib/voices.ts        # 音色展示表（与 server 同 id）
+   ├─ stores/reader.ts     # 核心：文章库、播放引擎、定时、断点、同步
+   ├─ components/          # AppHeader、VoiceSheet、TimerSheet、SpeedSheet、PasteSheet、ReaderDialog、ToastStack
+   └─ views/               # HomeView、SetupView、PlayerView
+```
+
+## 本地运行
+
+```powershell
+cd D:\study\tingwen
+npm install                     # 已含 workspaces
+# 复制 .env.example 为 .env，按需填写 MYSQL_*（不填也能匿名使用）与 VITE_* 端口
+npm run dev                     # server: 8793 + web: 5176
+```
+
+- 开发地址：<http://localhost:5176/>
+- 主站 SSO 本地在 `8787`（登录 / 同步可选，未启动时匿名功能不受影响）
+- 生产构建预览：`$env:VITE_BASE='/tw/'; npm run build` 后 `npm run start`，访问 <http://127.0.0.1:8793/tw/>
+
+### 环境变量（`.env`）
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `PORT` | 8793 | 听文服务端口（同机 8787–8792 已被其它子站占用） |
+| `AUTH_VERIFY_URL` | `http://127.0.0.1:8787/api/auth/verify` | 主站验票接口 |
+| `MYSQL_*` | `peigexing@127.0.0.1` | 复用主站库；连不上时服务降级为匿名模式（仅关闭登录同步） |
+| `TTS_CONCURRENCY` | 1 | 上游并发，**保持 1**（见下方 TTS 说明） |
+| `VITE_PORT` / `VITE_AUTH_TARGET` / `VITE_API_TARGET` | 5176 / 8787 / 8793 | 本地开发端口与代理 |
+| `VITE_BASE` | `/`（线上 `/tw/`） | 前端构建子路径 |
+
+## 语音合成（TTS）说明
+
+12 种音色 = 6 个中文神经语音（`zh-CN-XiaoxiaoNeural` / `XiaoyiNeural` / `YunxiNeural` / `YunjianNeural` / `YunyangNeural` / `YunxiaNeural`）+ 各自的语速、音高偏移，配置在 `server/src/lib/voices.js`（对前端只暴露 id、名称、标签、描述）。
+
+实测踩坑与对策（`lib/tts.js`）：
+
+1. **上游对频繁新建 WebSocket 很敏感**：每句都新建连接时，并发或连发请求约 25% 被 `ECONNRESET`，重试 4 次仍会失败。
+   → 改为按底层语音**复用长连接**（断了由库自动重连 / 丢弃重建），并按 `TTS_CONCURRENCY=1` 串行排队：10/10 次新合成全部成功（0.7–1.7 秒/句），并发 3 个请求自动排队也都 200。
+2. **文本未转义**：库的 SSML 模板不转义用户文本，服务端自行转义 `& < >` 并剔除控制字符。
+3. **偶发断流**（`no turn.end`）：退避重试最多 5 次（250 / 700 / 1400 / 2400ms）；客户端音频 `error` 再补 2 次带 `_r` 参数的重试，仍失败则提示「点播放键再试一次」。
+4. **缓存**：`GET /tw/api/tts?voice=&text=` 按 `sha1(音色|语音|语速|音高|文本)` 存盘 `server/tts-cache/*.mp3`，响应带 `Cache-Control: immutable`，前端浏览器按 URL 永久缓存；同句并发请求合并为一个任务。
+5. 语音合成需要服务器能访问 `speech.platform.bing.com`（部署脚本末尾会自动探测）。若线上服务器不能直连，该接口会返回 502，需要给服务配代理或更换 TTS 渠道（仅改 `lib/tts.js` 即可，前端接口不变）。
+
+### 接口清单（前缀 `/tw/api`）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/health` | 健康检查：`{ ok, db, ttsCache, authVerifyUrl }` |
+| GET | `/voices` | 音色列表（公开字段） |
+| GET | `/tts?voice=&text=` | 合成一句话，返回 `audio/mpeg`（`text` ≤ 200 字） |
+| GET | `/articles` | 登录用户的文章（需登录） |
+| PUT | `/articles/:id` | 新建 / 更新文章（幂等，本地 id 为主键） |
+| PATCH | `/articles/:id/progress` | 只更新断点 / 音色 / 语速（播放中节流调用） |
+| DELETE | `/articles/:id` | 删除文章 |
+
+### 数据表
+
+```sql
+CREATE TABLE IF NOT EXISTS tw_articles (
+  id VARCHAR(64), user_id VARCHAR(64),
+  title VARCHAR(120), source VARCHAR(60), paragraphs JSON,
+  char_count INT, voice_id VARCHAR(32), rate DECIMAL(4,2),
+  progress_sentence INT, created_at BIGINT, updated_at BIGINT,
+  PRIMARY KEY (id, user_id), INDEX idx_tw_articles_user (user_id, updated_at)
+);
+```
+
+## 播放引擎要点（`web/src/stores/reader.ts`）
+
+- **逐句播放**：每句一个 `Audio`，`loadCurrent()` 装载当前句并预取后两句；切句/换音色用递增 `token` 作废旧回调，避免快速切句串音。
+- **高亮跟随**：当前句 `span.now`（柔红底 + 深红字），已读变灰；正文卡片自动把当前句滚到中部。
+- **时间轴**：按字数估算（0.23 秒/字 ÷ 语速）得到总时长与进度，句内用 `audio.currentTime / duration` 插值，进度平滑；拖动进度条 / ±15 秒按字符偏移定位到句内比例，元数据就绪后 `currentTime = duration × frac`。
+- **定时关闭**：记录 `deadline = Date.now() + 分钟 × 60000`，200ms 的 ticker 按截止时间戳重算（切后台不漂移）；到点 `pause()` + 断点卡片弹窗；「播完本篇」在最后一句结束时触发；自然读完也会清定时。
+- **换音色不丢进度**：清空音频池 → 用新音色重新装载当前句 → 保持「想不想继续播」的意图（暂停时换音色仍是暂停）。
+- **试听**：与正文音频互斥（开始试听会先暂停正文），关闭面板 / 确认音色时停止试听。
+- **持久化**：文章库、当前文章 id、音色、语速、断点、草稿存 `localStorage`；刷新后恢复文章 / 音色 / 语速 / 断点（暂停态，点播放键继续）。
+
+## 部署（华为云 123.249.108.2）
+
+1. 本地构建（线上子路径 `/tw/`）：
+
+   ```powershell
+   $env:VITE_BASE='/tw/'; npm run build
+   ```
+
+2. 设置 SSH 凭据并部署（上传 → `npm install --omit=dev` → 生成 `/opt/tingwen/.env`（复用主站 MySQL 配置）→ systemd `tingwen.service`（8793）→ Nginx 插入 `/tw/` 反代 → 验证 health 与 TTS 探测）：
+
+   ```powershell
+   $env:SSH_PASSWORD='<root 密码>'; python scripts/deploy.py
+   python scripts/deploy.py inspect    # 只看远程现状
+   python scripts/deploy.py nginx      # 只配置 Nginx
+   ```
+
+3. 线上地址：`https://123.249.108.2/tw/`（与主站同域，登录 Cookie 天然共享；`/api/auth` 由主站现有 Nginx 规则处理）。
+
+## 验证记录（2026-12-26，本地）
+
+- `npm --workspace web run typecheck`：通过（vue-tsc 无报错）
+- 端到端（Chrome headless，390×844，真实 TTS 播放）：**33 项全部 PASS**
+  - 粘贴 → 设置 → 音色试听 / 选择 → 开始朗读 → 自动进入下一句并高亮跟随 → 已读变灰
+  - 定时面板选 15 分钟生效（顶栏 `14:59` 胶囊 + toast）；切 1 分钟实测：**60 秒后自动暂停并弹「定时已到，已为你暂停」断点卡片**；「继续播放 15 分钟」恢复播放并重新计时
+  - 暂停、语速 1.5x、播放页换御姐音（保留进度）、下一段、刷新恢复断点、点播放键续听、首页最近收听进度条、示例文章入口、丢弃草稿
+  - 全程 32 次 TTS 请求 0 失败、0 控制台错误
+- 生产构建（`VITE_BASE=/tw/`，Express 同域托管）：`/tw/`、`/tw/setup`、`/tw/player` 刷新不 404，真实朗读正常，调试钩子已剔除
+- TTS 上游压力：复用长连接后连续 10 句新合成 10/10 成功（0.7–1.7s/句），3 路并发排队 3/3 成功
+
+## 已知限制
+
+- 时间轴是按字数估算的（单句真实时长略有出入），换语速后总时长即时重算；不影响播放与断点。
+- 没有做迷你播放条：离开播放页后音频继续播，回播放页或点首页最近收听可回到播放态。
+- 自定义定时步进为 5 分钟（服务端允许 1–180）。
+- 未改造线上 Android WebView 壳（`peigexing-shell`）；如需要把听文放进壳里，直接给壳加一个入口即可。
+- 线上部署需要 `SSH_PASSWORD` / `SSH_KEY`，仓库内不保存任何服务器口令。

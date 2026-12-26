@@ -1,0 +1,81 @@
+/**
+ * 听文 · 音色表（服务端权威版本）
+ *
+ * 12 种音色 = 4 个基础中文神经语音（晓晓 / 晓伊 / 云希 / 云健 / 云扬 / 云夏）
+ * + 各自的语速、音高偏移，拼出「御姐 / 萝莉 / 大叔…」这些有辨识度的人设。
+ * 前端 web/src/lib/voices.ts 存一份同 id 的展示用副本（名称、标签、描述、配色）。
+ */
+export const VOICES = [
+  {
+    id: 'yujie', name: '御姐音', char: '御', tone: 'yujie', gender: 'female',
+    tags: ['知性', '沉稳', '微撩'], desc: '像深夜电台主播，娓娓道来', badge: '热门', categories: [],
+    engine: 'zh-CN-XiaoxiaoNeural', rate: '-8%', pitch: '-18Hz',
+  },
+  {
+    id: 'loli', name: '萝莉音', char: '萝', tone: 'loli', gender: 'female',
+    tags: ['甜软', '元气', '奶萌'], desc: '软糯小奶音，元气满满', badge: '热门', categories: [],
+    engine: 'zh-CN-XiaoyiNeural', rate: '+6%', pitch: '+36Hz',
+  },
+  {
+    id: 'shaonv', name: '少女音', char: '少', tone: 'shaonv', gender: 'female',
+    tags: ['清亮', '自然', '邻家'], desc: '像同桌在念课文', badge: null, categories: [],
+    engine: 'zh-CN-XiaoyiNeural', rate: '-2%', pitch: '+6Hz',
+  },
+  {
+    id: 'wenrou', name: '温柔女声', char: '柔', tone: 'wenrou', gender: 'female',
+    tags: ['轻柔', '治愈', '低语'], desc: '哄睡专用，越听越困', badge: '助眠', categories: ['助眠'],
+    engine: 'zh-CN-XiaoxiaoNeural', rate: '-16%', pitch: '+2Hz',
+  },
+  {
+    id: 'zhixing', name: '知性女声', char: '知', tone: 'zhixing', gender: 'female',
+    tags: ['从容', '大气', '有见地'], desc: '像在听一档人文播客', badge: null, categories: ['播报'],
+    engine: 'zh-CN-XiaoxiaoNeural', rate: '+0%', pitch: '-6Hz',
+  },
+  {
+    id: 'tianxin', name: '甜心女声', char: '甜', tone: 'tianxin', gender: 'female',
+    tags: ['甜糯', '轻快', '撒娇感'], desc: '像在跟好朋友发语音', badge: null, categories: [],
+    engine: 'zh-CN-XiaoyiNeural', rate: '+2%', pitch: '+18Hz',
+  },
+  {
+    id: 'qingnian', name: '青年男声', char: '青', tone: 'qingnian', gender: 'male',
+    tags: ['干净', '阳光', '少年感'], desc: '像学长在耳边讲题', badge: null, categories: [],
+    engine: 'zh-CN-YunxiNeural', rate: '+0%', pitch: '+0Hz',
+  },
+  {
+    id: 'dashu', name: '大叔音', char: '叔', tone: 'dashu', gender: 'male',
+    tags: ['低沉', '磁性', '故事感'], desc: '烟嗓讲故事的质感', badge: null, categories: [],
+    engine: 'zh-CN-YunjianNeural', rate: '-8%', pitch: '-16Hz',
+  },
+  {
+    id: 'cixing', name: '磁性男声', char: '磁', tone: 'cixing', gender: 'male',
+    tags: ['醇厚', '稳', '深夜陪伴'], desc: '像午夜电台男主播', badge: '助眠', categories: ['助眠'],
+    engine: 'zh-CN-YunxiNeural', rate: '-8%', pitch: '-18Hz',
+  },
+  {
+    id: 'shaonian', name: '少年男声', char: '年', tone: 'shaonian', gender: 'male',
+    tags: ['清亮', '朝气', '弟弟感'], desc: '少年音，干净利落', badge: null, categories: [],
+    engine: 'zh-CN-YunxiaNeural', rate: '+2%', pitch: '+6Hz',
+  },
+  {
+    id: 'bobao', name: '新闻播报', char: '播', tone: 'bobao', gender: 'male',
+    tags: ['标准', '清晰', '字正腔圆'], desc: '新闻联播同款腔调', badge: null, categories: ['播报'],
+    engine: 'zh-CN-YunyangNeural', rate: '+4%', pitch: '+0Hz',
+  },
+  {
+    id: 'pingshu', name: '评书旁白', char: '书', tone: 'pingshu', gender: 'male',
+    tags: ['江湖气', '抑扬顿挫', '有画面'], desc: '一开口就是老江湖', badge: '特色', categories: ['播报'],
+    engine: 'zh-CN-YunjianNeural', rate: '+4%', pitch: '-4Hz',
+  },
+];
+
+export const VOICE_MAP = new Map(VOICES.map((v) => [v.id, v]));
+
+/** 试听统一使用的示例句（与前端预览文案保持一致） */
+export function previewText(voice) {
+  return `你好呀，我是${voice.name}，接下来由我读给你听。`;
+}
+
+/** 返回给前端的音色信息（不暴露底层引擎与调参） */
+export function publicVoices() {
+  return VOICES.map(({ engine, rate, pitch, ...rest }) => rest);
+}

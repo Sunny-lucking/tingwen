@@ -1,0 +1,915 @@
+import { defineStore } from 'pinia';
+import { computed, ref } from 'vue';
+import { useAuthStore } from '@peigexing/auth-kit/vue';
+import { api } from '@/api/client';
+import { toast } from './toast';
+import { previewText, voiceById } from '@/lib/voices';
+import { SEC_PER_CHAR, clamp, genId, parseArticle, sentencesOfParagraphs } from '@/lib/text';
+import type { Article, Draft, Sentence, TimerPreset } from '@/types';
+
+export const RATE_OPTIONS = [0.75, 1, 1.25, 1.5, 2] as const;
+
+const LS_ARTICLES = 'tw.articles.v1';
+const LS_SETTINGS = 'tw.settings.v1';
+const LS_DRAFT = 'tw.draft.v1';
+const LS_CURRENT = 'tw.current.v1';
+const MAX_ARTICLES = 30;
+
+function loadJson<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveJson(key: string, val: unknown) {
+  try {
+    if (val === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(val));
+  } catch {
+    /* 存储被禁用 / 已满时忽略 */
+  }
+}
+
+function isRate(r: unknown): r is number {
+  return (RATE_OPTIONS as readonly number[]).includes(Number(r));
+}
+
+function isArticle(a: unknown): a is Article {
+  const x = a as Article;
+  return !!x && typeof x.id === 'string' && typeof x.title === 'string' && Array.isArray(x.paragraphs) && x.paragraphs.length > 0;
+}
+
+export type TimerMode = 'off' | 'minutes' | 'end';
+export type DialogMode = 'none' | 'timer' | 'finished';
+
+/**
+ * 听文 · 阅读器 Store
+ * - 文章库（本地优先，登录后与 tw_articles 双向同步）
+ * - 播放引擎：逐句取音频 → 队列预取后两句 → 逐句高亮 → 断点续听
+ * - 定时关闭：5/15/30/60 分钟、自定义 1–180、播完本篇；到点暂停并弹断点卡片
+ */
+export const useReaderStore = defineStore('reader', () => {
+  // ============================== 持久化状态 ==============================
+  const articles = ref<Article[]>([]);
+  const settings = ref<{ voiceId: string; rate: number }>({ voiceId: 'yujie', rate: 1 });
+  const draft = ref<Draft | null>(null);
+  const currentId = ref<string | null>(null);
+
+  // ============================== 播放器状态 ==============================
+  const voiceId = ref(settings.value.voiceId);
+  const rate = ref(settings.value.rate);
+  const currentIndex = ref(0);
+  const playing = ref(false);
+  const buffering = ref(false);
+  const loaded = ref(false);
+  const elapsedSec = ref(0);
+  /** 自动播放被拦截 / 合成失败重试耗尽：需要用户点一下播放键 */
+  const errorPaused = ref(false);
+
+  // 试听
+  const previewVoiceId = ref<string | null>(null);
+
+  // 定时关闭
+  const timerMode = ref<TimerMode>('off');
+  const timerMinutes = ref(0);
+  const timerDeadline = ref(0);
+  const timerRemainingMs = ref(0);
+  const dialogMode = ref<DialogMode>('none');
+
+  // 弹层
+  const voiceSheetOpen = ref(false);
+  const timerSheetOpen = ref(false);
+  const speedSheetOpen = ref(false);
+
+  // ============================== 计算属性 ==============================
+  const current = computed<Article | null>(() => articles.value.find((a) => a.id === currentId.value) || null);
+  const sentences = computed<Sentence[]>(() => (current.value ? sentencesOfParagraphs(current.value.paragraphs) : []));
+  const paragraphs = computed<string[]>(() => current.value?.paragraphs || []);
+  const totalChars = computed(() => current.value?.charCount || 0);
+  const totalSec = computed(() => Math.max(1, (totalChars.value * SEC_PER_CHAR) / rate.value));
+  const progressRatio = computed(() => clamp(elapsedSec.value / totalSec.value, 0, 1));
+  const voice = computed(() => voiceById(voiceId.value));
+  const timerActive = computed(() => timerMode.value !== 'off');
+  const recent = computed<Article[]>(() => [...articles.value].sort((a, b) => b.updatedAt - a.updatedAt));
+
+  // ============================== 引擎内部变量（非响应式） ==============================
+  let audio: HTMLAudioElement | null = null;
+  let audioIndex = -1;
+  const audioPool = new Map<number, HTMLAudioElement>();
+  let pendingSeekFrac = 0;
+  let retryCount = 0;
+  let wantPlay = false;
+  let playToken = 0;
+  let tickTimer: number | null = null;
+  let previewAudio: HTMLAudioElement | null = null;
+  let syncTimer: number | null = null;
+  /** 文章 id → 句子表缓存（段落不变就不用重算） */
+  const sentenceCache = new Map<string, { key: string; list: Sentence[] }>();
+
+  function sentencesFor(a: Article): Sentence[] {
+    const key = `${a.paragraphs.length}:${a.charCount}`;
+    const hit = sentenceCache.get(a.id);
+    if (hit && hit.key === key) return hit.list;
+    const list = sentencesOfParagraphs(a.paragraphs);
+    sentenceCache.set(a.id, { key, list });
+    return list;
+  }
+
+  function ttsUrl(index: number, vId: string): string {
+    const s = sentences.value[index];
+    return api.ttsUrl(vId, s ? s.t : '');
+  }
+
+  // ============================== 本地持久化 ==============================
+  function saveArticles() {
+    saveJson(LS_ARTICLES, articles.value);
+  }
+
+  function saveSettings() {
+    saveJson(LS_SETTINGS, settings.value);
+  }
+
+  function saveDraft() {
+    saveJson(LS_DRAFT, draft.value);
+  }
+
+  function saveCurrent() {
+    saveJson(LS_CURRENT, currentId.value);
+  }
+
+  // ============================== 登录后同步（静默） ==============================
+  function loggedIn(): boolean {
+    try {
+      return !!useAuthStore().user;
+    } catch {
+      return false;
+    }
+  }
+
+  async function pushArticle(a: Article) {
+    if (!loggedIn()) return;
+    try {
+      await api.putArticle(a);
+    } catch {
+      /* 同步失败不影响本地 */
+    }
+  }
+
+  function scheduleSyncProgress() {
+    if (!loggedIn()) return;
+    if (syncTimer != null) window.clearTimeout(syncTimer);
+    syncTimer = window.setTimeout(() => {
+      syncTimer = null;
+      const a = current.value;
+      if (!a || !loggedIn()) return;
+      void api
+        .patchProgress(a.id, { progressSentence: a.progress, voiceId: a.voiceId, rate: a.rate, updatedAt: a.updatedAt })
+        .catch(() => undefined);
+    }, 1200);
+  }
+
+  /** 登录后拉取云端文章并与本地合并（同一 id 取 updatedAt 更新的一份），本地较新的再推回云端 */
+  async function pullFromServer() {
+    if (!loggedIn()) return;
+    try {
+      const { articles: remote } = await api.listArticles();
+      const merged = [...articles.value];
+      for (const r of remote) {
+        if (!isArticle(r)) continue;
+        const i = merged.findIndex((x) => x.id === r.id);
+        if (i === -1) merged.push(r);
+        else if ((r.updatedAt || 0) > (merged[i].updatedAt || 0)) merged[i] = { ...merged[i], ...r };
+      }
+      merged.sort((x, y) => y.updatedAt - x.updatedAt);
+      articles.value = merged.slice(0, MAX_ARTICLES);
+      saveArticles();
+      for (const a of articles.value) {
+        const r = remote.find((x) => x.id === a.id);
+        if (!r || (a.updatedAt || 0) > (r.updatedAt || 0)) void pushArticle(a);
+      }
+    } catch {
+      /* 静默失败：匿名模式照常可用 */
+    }
+  }
+
+  // ============================== 文章库操作 ==============================
+  function upsertArticle(a: Article) {
+    const i = articles.value.findIndex((x) => x.id === a.id);
+    if (i === -1) articles.value.unshift(a);
+    else articles.value[i] = a;
+    articles.value.sort((x, y) => y.updatedAt - x.updatedAt);
+    if (articles.value.length > MAX_ARTICLES) articles.value = articles.value.slice(0, MAX_ARTICLES);
+    saveArticles();
+  }
+
+  /** 首页粘贴后创建草稿；内容太短返回 false */
+  function createDraft(raw: string): boolean {
+    const parsed = parseArticle(raw);
+    if (!parsed || parsed.charCount < 30) return false;
+    draft.value = { raw: raw.trim(), ...parsed, source: '粘贴内容', timerPreset: 'off' };
+    saveDraft();
+    return true;
+  }
+
+  function setDraftTitle(title: string) {
+    if (!draft.value) return;
+    draft.value.title = title;
+    saveDraft();
+  }
+
+  function setDraftTimer(preset: TimerPreset) {
+    if (!draft.value) return;
+    draft.value.timerPreset = preset;
+    saveDraft();
+  }
+
+  function discardDraft() {
+    draft.value = null;
+    saveJson(LS_DRAFT, null);
+  }
+
+  // ============================== 播放引擎 ==============================
+  function clearPool() {
+    for (const a of audioPool.values()) {
+      a.onloadedmetadata = null;
+      a.oncanplay = null;
+      a.onplaying = null;
+      a.onwaiting = null;
+      a.onpause = null;
+      a.onended = null;
+      a.onerror = null;
+      try {
+        a.pause();
+        a.src = '';
+      } catch {
+        /* ignore */
+      }
+    }
+    audioPool.clear();
+    audio = null;
+    audioIndex = -1;
+  }
+
+  function prunePool() {
+    for (const idx of [...audioPool.keys()]) {
+      if (idx < currentIndex.value - 1 || idx > currentIndex.value + 3) {
+        const a = audioPool.get(idx);
+        if (a && a !== audio) {
+          try {
+            a.src = '';
+          } catch {
+            /* ignore */
+          }
+          audioPool.delete(idx);
+        }
+      }
+    }
+  }
+
+  function getAudio(index: number): HTMLAudioElement {
+    let a = audioPool.get(index);
+    if (!a) {
+      a = new Audio();
+      a.preload = 'auto';
+      a.src = ttsUrl(index, voiceId.value);
+      a.playbackRate = rate.value;
+      audioPool.set(index, a);
+    }
+    return a;
+  }
+
+  /** 预取后两句：提前让浏览器把音频拉下来，切句时无缝衔接 */
+  function prefetch(index: number) {
+    if (index < 0 || index >= sentences.value.length) return;
+    if (audioPool.has(index)) return;
+    const a = new Audio();
+    a.preload = 'auto';
+    a.src = ttsUrl(index, voiceId.value);
+    audioPool.set(index, a);
+  }
+
+  function applyPendingSeek(a: HTMLAudioElement) {
+    if (pendingSeekFrac <= 0) return;
+    const dur = a.duration;
+    if (isFinite(dur) && dur > 0.2) {
+      try {
+        a.currentTime = Math.min(dur - 0.08, Math.max(0, dur * pendingSeekFrac));
+      } catch {
+        /* ignore */
+      }
+      pendingSeekFrac = 0;
+    }
+  }
+
+  /**
+   * 装载当前句的音频；autoplay = 是否立即播放
+   * 每一轮装载都有独立 token，旧音频的异步回调一律作废，避免快速切句时串音
+   */
+  function loadCurrent(autoplay: boolean) {
+    const s = sentences.value[currentIndex.value];
+    if (!s) return;
+    wantPlay = autoplay;
+    const token = (playToken += 1);
+    const a = getAudio(currentIndex.value);
+    if (audio && audio !== a) {
+      try {
+        audio.onended = null;
+        audio.onerror = null;
+        audio.pause();
+      } catch {
+        /* ignore */
+      }
+    }
+    audio = a;
+    audioIndex = currentIndex.value;
+    buffering.value = autoplay;
+    errorPaused.value = false;
+    a.playbackRate = rate.value;
+    if (a.ended) {
+      try {
+        a.currentTime = 0;
+      } catch {
+        /* ignore */
+      }
+    }
+
+    a.onloadedmetadata = () => {
+      if (token !== playToken) return;
+      loaded.value = true;
+      applyPendingSeek(a);
+    };
+    a.oncanplay = () => {
+      if (token !== playToken) return;
+      if (wantPlay) buffering.value = false;
+    };
+    a.onplaying = () => {
+      if (token !== playToken) return;
+      playing.value = true;
+      buffering.value = false;
+      retryCount = 0;
+      startTicker();
+    };
+    a.onwaiting = () => {
+      if (token !== playToken) return;
+      if (wantPlay) buffering.value = true;
+    };
+    a.onpause = () => {
+      if (token !== playToken) return;
+      if (!a.ended) playing.value = false;
+    };
+    a.onended = () => {
+      if (token !== playToken) return;
+      onSentenceEnded();
+    };
+    a.onerror = () => {
+      if (token !== playToken) return;
+      onAudioError();
+    };
+
+    if (a.readyState >= 1) {
+      loaded.value = true;
+      applyPendingSeek(a);
+    }
+
+    if (autoplay) {
+      a.play().catch((err: unknown) => {
+        if (token !== playToken) return;
+        const name = (err as { name?: string })?.name;
+        if (name === 'AbortError') return;
+        // 多数情况是浏览器拦截了自动播放：等用户点一下播放键
+        playing.value = false;
+        buffering.value = false;
+        errorPaused.value = true;
+        wantPlay = false;
+      });
+    } else {
+      playing.value = false;
+      buffering.value = false;
+    }
+
+    prefetch(currentIndex.value + 1);
+    prefetch(currentIndex.value + 2);
+    updateMediaSession();
+  }
+
+  function onSentenceEnded() {
+    const ss = sentences.value;
+    const last = ss.length - 1;
+    if (currentIndex.value >= last) {
+      playing.value = false;
+      buffering.value = false;
+      wantPlay = false;
+      stopTicker();
+      elapsedSec.value = totalSec.value;
+      persistProgress();
+      // 读完了就结束本轮：不管哪种定时模式都清掉，避免暂停后定时还在空转
+      if (timerMode.value !== 'off') clearTimerState();
+      dialogMode.value = 'finished';
+      return;
+    }
+    currentIndex.value += 1;
+    pendingSeekFrac = 0;
+    prunePool();
+    loadCurrent(true);
+    persistProgress();
+  }
+
+  function onAudioError() {
+    const idx = currentIndex.value;
+    const resume = wantPlay;
+    if (retryCount < 2 && resume) {
+      retryCount += 1;
+      const old = audioPool.get(idx);
+      if (old) {
+        old.onloadedmetadata = old.oncanplay = old.onplaying = old.onwaiting = old.onpause = old.onended = old.onerror = null;
+        try {
+          old.src = '';
+        } catch {
+          /* ignore */
+        }
+        audioPool.delete(idx);
+      }
+      const s = sentences.value[idx];
+      if (s) {
+        const a = new Audio();
+        a.preload = 'auto';
+        a.src = `${api.ttsUrl(voiceId.value, s.t)}&_r=${retryCount}`;
+        a.playbackRate = rate.value;
+        audioPool.set(idx, a);
+      }
+      loadCurrent(true);
+      return;
+    }
+    retryCount = 0;
+    wantPlay = false;
+    playing.value = false;
+    buffering.value = false;
+    errorPaused.value = true;
+    toast('语音合成开小差了，点播放键再试一次', 'error');
+  }
+
+  // ---------- 时间轴（按字数估算，平滑且与音频进度同步） ----------
+  function tick() {
+    const a = audio;
+    const ss = sentences.value;
+    const s = ss[currentIndex.value];
+    if (a && s) {
+      const dur = isFinite(a.duration) && a.duration > 0 ? a.duration : 0;
+      const frac = dur ? clamp(a.currentTime / dur, 0, 1) : 0;
+      const est = ((s.start + s.t.length * frac) * SEC_PER_CHAR) / rate.value;
+      elapsedSec.value = clamp(est, 0, totalSec.value);
+    }
+    if (timerMode.value === 'minutes') {
+      const left = timerDeadline.value - Date.now();
+      timerRemainingMs.value = Math.max(0, left);
+      if (left <= 0) fireTimer();
+    }
+  }
+
+  function startTicker() {
+    if (tickTimer == null) tickTimer = window.setInterval(tick, 200);
+    tick();
+  }
+
+  function stopTicker() {
+    if (tickTimer != null) {
+      window.clearInterval(tickTimer);
+      tickTimer = null;
+    }
+  }
+
+  // ---------- 播放控制 ----------
+  async function play() {
+    if (!current.value) return;
+    dialogMode.value = 'none';
+    errorPaused.value = false;
+    const a = audio;
+    if (!a || audioIndex !== currentIndex.value) {
+      loadCurrent(true);
+      return;
+    }
+    wantPlay = true;
+    buffering.value = !loaded.value;
+    try {
+      await a.play();
+      startTicker();
+    } catch (err: unknown) {
+      const name = (err as { name?: string })?.name;
+      if (name === 'AbortError') return;
+      playing.value = false;
+      buffering.value = false;
+      errorPaused.value = true;
+      wantPlay = false;
+    }
+  }
+
+  function pause() {
+    wantPlay = false;
+    if (audio) audio.pause();
+    playing.value = false;
+    stopTicker();
+    tick();
+    persistProgress();
+  }
+
+  function toggle() {
+    if (playing.value || buffering.value) pause();
+    else void play();
+  }
+
+  function goIndex(index: number, autoplay: boolean, frac = 0) {
+    const ss = sentences.value;
+    if (!ss.length) return;
+    const i = clamp(index, 0, ss.length - 1);
+    currentIndex.value = i;
+    pendingSeekFrac = clamp(frac, 0, 0.99);
+    retryCount = 0;
+    elapsedSec.value = ((ss[i].start + ss[i].t.length * pendingSeekFrac) * SEC_PER_CHAR) / rate.value;
+    stopPreview();
+    prunePool();
+    loadCurrent(autoplay);
+    persistProgress();
+  }
+
+  function next() {
+    const ss = sentences.value;
+    if (!ss.length) return;
+    if (currentIndex.value >= ss.length - 1) {
+      // 已经是最后一句：点下一句 = 读完了
+      onSentenceEnded();
+      return;
+    }
+    goIndex(currentIndex.value + 1, wantPlay);
+  }
+
+  function prev() {
+    if (!sentences.value.length) return;
+    if (currentIndex.value <= 0) {
+      goIndex(0, wantPlay, 0);
+      return;
+    }
+    goIndex(currentIndex.value - 1, wantPlay);
+  }
+
+  function firstIndexOfPara(p: number): number {
+    return sentences.value.findIndex((s) => s.p === p);
+  }
+
+  function nextPara() {
+    const ss = sentences.value;
+    const cur = ss[currentIndex.value];
+    if (!cur) return;
+    const target = ss.findIndex((s) => s.p > cur.p);
+    goIndex(target === -1 ? ss.length - 1 : target, wantPlay);
+  }
+
+  function prevPara() {
+    const ss = sentences.value;
+    const cur = ss[currentIndex.value];
+    if (!cur) return;
+    const firstOfCur = firstIndexOfPara(cur.p);
+    if (currentIndex.value > firstOfCur) {
+      goIndex(firstOfCur, wantPlay);
+      return;
+    }
+    goIndex(cur.p === 0 ? 0 : firstIndexOfPara(cur.p - 1), wantPlay);
+  }
+
+  /** 跳到全文时间轴上的某一秒（按字数估算定位到句内比例） */
+  function seekToSec(sec: number) {
+    const ss = sentences.value;
+    if (!ss.length) return;
+    const target = clamp(sec, 0, Math.max(0, totalSec.value - 0.05));
+    const charPos = (target * rate.value) / SEC_PER_CHAR;
+    let idx = ss.findIndex((s) => charPos < s.start + s.t.length);
+    if (idx === -1) idx = ss.length - 1;
+    const s = ss[idx];
+    const frac = clamp((charPos - s.start) / Math.max(1, s.t.length), 0, 0.99);
+    stopPreview();
+    goIndex(idx, wantPlay, frac);
+    elapsedSec.value = target;
+  }
+
+  function seekBy(deltaSec: number) {
+    seekToSec(elapsedSec.value + deltaSec);
+  }
+
+  function seekRatio(r: number) {
+    seekToSec(clamp(r, 0, 1) * totalSec.value);
+  }
+
+  function setRate(r: number) {
+    if (!isRate(r) || rate.value === r) return;
+    rate.value = r;
+    settings.value.rate = r;
+    saveSettings();
+    if (audio) audio.playbackRate = r;
+    for (const a of audioPool.values()) a.playbackRate = r;
+    const a = current.value;
+    if (a) {
+      a.rate = r;
+      a.updatedAt = Date.now();
+      saveArticles();
+      scheduleSyncProgress();
+    }
+    if (audio) tick();
+  }
+
+  /** 换音色：保留当前句与播放意图，从当前句起用新音色继续 */
+  function setVoice(id: string) {
+    if (voiceById(id).id !== id) return;
+    stopPreview();
+    if (voiceId.value === id) return;
+    voiceId.value = id;
+    settings.value.voiceId = id;
+    saveSettings();
+    clearPool();
+    const a = current.value;
+    if (a) {
+      a.voiceId = id;
+      a.updatedAt = Date.now();
+      saveArticles();
+      scheduleSyncProgress();
+    }
+    if (sentences.value.length) loadCurrent(wantPlay);
+  }
+
+  // ---------- 试听 ----------
+  function stopPreview() {
+    if (previewAudio) {
+      previewAudio.onended = null;
+      previewAudio.onerror = null;
+      try {
+        previewAudio.pause();
+      } catch {
+        /* ignore */
+      }
+      previewAudio = null;
+    }
+    previewVoiceId.value = null;
+  }
+
+  function previewVoice(id: string) {
+    const v = voiceById(id);
+    if (previewVoiceId.value === id) {
+      stopPreview();
+      return;
+    }
+    stopPreview();
+    if (playing.value) pause();
+    const a = new Audio(api.ttsUrl(v.id, previewText(v)));
+    a.preload = 'auto';
+    previewAudio = a;
+    previewVoiceId.value = id;
+    const clear = () => {
+      if (previewAudio === a) {
+        previewAudio = null;
+        previewVoiceId.value = null;
+      }
+    };
+    a.onended = clear;
+    a.onerror = () => {
+      clear();
+      toast('试听失败了，再点一次试试', 'error');
+    };
+    a.play().catch((err: unknown) => {
+      if ((err as { name?: string })?.name === 'AbortError') return;
+      clear();
+      toast('试听失败了，再点一次试试', 'error');
+    });
+  }
+
+  // ---------- 定时关闭 ----------
+  function clearTimerState() {
+    timerMode.value = 'off';
+    timerMinutes.value = 0;
+    timerDeadline.value = 0;
+    timerRemainingMs.value = 0;
+  }
+
+  type SetTimerOpt = { mode: 'off' } | { mode: 'minutes'; minutes: number } | { mode: 'end' };
+
+  function setTimer(opt: SetTimerOpt) {
+    if (opt.mode === 'minutes') {
+      const m = clamp(Math.round(opt.minutes), 1, 180);
+      timerMode.value = 'minutes';
+      timerMinutes.value = m;
+      timerDeadline.value = Date.now() + m * 60000;
+      timerRemainingMs.value = m * 60000;
+      startTicker();
+      toast(`已开启定时关闭，将在 ${String(m).padStart(2, '0')}:00 后自动暂停`, 'success');
+    } else if (opt.mode === 'end') {
+      clearTimerState();
+      timerMode.value = 'end';
+      toast('已开启定时关闭，本篇读完后自动停下', 'success');
+    } else {
+      const had = timerMode.value !== 'off';
+      clearTimerState();
+      if (had) toast('已取消定时关闭', 'info');
+    }
+  }
+
+  function fireTimer() {
+    clearTimerState();
+    if (playing.value || buffering.value) {
+      pause();
+      dialogMode.value = 'timer';
+    } else {
+      toast('定时已到，已停止计时', 'info');
+    }
+  }
+
+  function continueWithTimer(minutes = 15) {
+    dialogMode.value = 'none';
+    setTimer({ mode: 'minutes', minutes });
+    void play();
+  }
+
+  function dismissDialog() {
+    dialogMode.value = 'none';
+  }
+
+  function replay() {
+    dialogMode.value = 'none';
+    const ss = sentences.value;
+    if (!ss.length) return;
+    goIndex(0, true, 0);
+  }
+
+  // ---------- 断点 ----------
+  function persistProgress() {
+    const a = current.value;
+    if (!a) return;
+    const idx = currentIndex.value;
+    if (a.progress !== idx) {
+      a.progress = idx;
+      a.updatedAt = Date.now();
+      saveArticles();
+    }
+    saveCurrent();
+    scheduleSyncProgress();
+  }
+
+  // ---------- 媒体会话（锁屏 / 耳机控制条） ----------
+  function safeSetAction(ms: MediaSession, action: MediaSessionAction, handler: MediaSessionActionHandler | null) {
+    try {
+      ms.setActionHandler(action, handler);
+    } catch {
+      /* 某些动作浏览器不支持 */
+    }
+  }
+
+  function updateMediaSession() {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      const ms = navigator.mediaSession;
+      const a = current.value;
+      if (typeof MediaMetadata !== 'undefined') {
+        ms.metadata = new MediaMetadata({
+          title: a?.title || '听文',
+          artist: `${voiceById(voiceId.value).name} · 听文`,
+          album: a?.source || '听文',
+        });
+      }
+      safeSetAction(ms, 'play', () => void play());
+      safeSetAction(ms, 'pause', () => pause());
+      safeSetAction(ms, 'nexttrack', () => nextPara());
+      safeSetAction(ms, 'previoustrack', () => prevPara());
+      safeSetAction(ms, 'seekbackward', () => seekBy(-15));
+      safeSetAction(ms, 'seekforward', () => seekBy(15));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // ============================== 打开 / 开始朗读 ==============================
+  function resetPlayerFor(a: Article) {
+    stopPreview();
+    stopTicker();
+    clearPool();
+    wantPlay = false;
+    pendingSeekFrac = 0;
+    retryCount = 0;
+    playToken += 1;
+    playing.value = false;
+    buffering.value = false;
+    loaded.value = false;
+    errorPaused.value = false;
+    dialogMode.value = 'none';
+
+    voiceId.value = voiceById(a.voiceId).id;
+    rate.value = isRate(a.rate) ? a.rate : 1;
+    const ss = sentences.value;
+    currentIndex.value = clamp(a.progress || 0, 0, Math.max(0, ss.length - 1));
+    elapsedSec.value = ss[currentIndex.value] ? (ss[currentIndex.value].start * SEC_PER_CHAR) / rate.value : 0;
+    if (ss.length) loadCurrent(false);
+  }
+
+  /** 「开始朗读」：把草稿存为文章并装载进播放器，返回文章 id */
+  function startReading(): string | null {
+    const d = draft.value;
+    if (!d) return null;
+    const now = Date.now();
+    const a: Article = {
+      id: genId(),
+      title: d.title.trim() || '未命名文章',
+      source: d.source || '粘贴内容',
+      paragraphs: d.paragraphs,
+      charCount: d.charCount,
+      voiceId: voiceId.value,
+      rate: rate.value,
+      progress: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    upsertArticle(a);
+    currentId.value = a.id;
+    saveCurrent();
+    resetPlayerFor(a);
+
+    // 应用朗读设置页预选的定时
+    if (d.timerPreset === 'end') setTimer({ mode: 'end' });
+    else if (d.timerPreset === 'off') clearTimerState();
+    else setTimer({ mode: 'minutes', minutes: Number(d.timerPreset) });
+
+    discardDraft();
+    saveCurrent();
+    scheduleSyncProgress();
+    return a.id;
+  }
+
+  /** 打开已有文章（不自动播放）：恢复上次的音色、语速、断点 */
+  function openArticle(id: string): Article | null {
+    const a = articles.value.find((x) => x.id === id);
+    if (!a) return null;
+    currentId.value = a.id;
+    saveCurrent();
+    resetPlayerFor(a);
+    return a;
+  }
+
+  /** 从首页「最近收听」继续：打开并立即从断点播放 */
+  function openFromList(id: string): Article | null {
+    const a = openArticle(id);
+    if (!a) return null;
+    void play();
+    return a;
+  }
+
+  // ============================== 启动时恢复 ==============================
+  function bootstrap() {
+    const stored = loadJson<Article[]>(LS_ARTICLES);
+    if (Array.isArray(stored)) articles.value = stored.filter(isArticle).slice(0, MAX_ARTICLES);
+    // 兼容旧数据：补齐字段
+    for (const a of articles.value) {
+      if (typeof a.charCount !== 'number') a.charCount = a.paragraphs.join('').length;
+      if (!isRate(a.rate)) a.rate = 1;
+      if (typeof a.progress !== 'number') a.progress = 0;
+      if (!voiceById(a.voiceId)) a.voiceId = 'yujie';
+      a.voiceId = voiceById(a.voiceId).id;
+    }
+    const s = loadJson<{ voiceId?: string; rate?: number }>(LS_SETTINGS);
+    if (s) {
+      settings.value = {
+        voiceId: voiceById(s.voiceId).id,
+        rate: isRate(s.rate) ? s.rate : 1,
+      };
+      voiceId.value = settings.value.voiceId;
+      rate.value = settings.value.rate;
+    }
+    const d = loadJson<Draft>(LS_DRAFT);
+    if (d && Array.isArray(d.paragraphs) && d.paragraphs.length && Array.isArray(d.sentences) && d.sentences.length) {
+      draft.value = d;
+    }
+    const cid = loadJson<string>(LS_CURRENT);
+    if (typeof cid === 'string') {
+      const a = articles.value.find((x) => x.id === cid);
+      if (a) {
+        currentId.value = a.id;
+        resetPlayerFor(a);
+      }
+    }
+  }
+
+  bootstrap();
+
+  return {
+    // state
+    articles, settings, draft, currentId,
+    voiceId, rate, currentIndex, playing, buffering, loaded, elapsedSec, errorPaused,
+    previewVoiceId,
+    timerMode, timerMinutes, timerDeadline, timerRemainingMs, dialogMode,
+    voiceSheetOpen, timerSheetOpen, speedSheetOpen,
+    // computed
+    current, sentences, paragraphs, totalChars, totalSec, progressRatio, voice, timerActive, recent,
+    // actions
+    sentencesFor, pullFromServer,
+    createDraft, setDraftTitle, setDraftTimer, discardDraft, startReading, openArticle, openFromList,
+    play, pause, toggle, next, prev, nextPara, prevPara, seekToSec, seekBy, seekRatio,
+    setRate, setVoice, previewVoice, stopPreview,
+    setTimer, continueWithTimer, dismissDialog, replay,
+  };
+});
