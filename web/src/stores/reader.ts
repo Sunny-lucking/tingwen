@@ -96,9 +96,20 @@ export const useReaderStore = defineStore('reader', () => {
   const recent = computed<Article[]>(() => [...articles.value].sort((a, b) => b.updatedAt - a.updatedAt));
 
   // ============================== 引擎内部变量（非响应式） ==============================
-  let audio: HTMLAudioElement | null = null;
+  /**
+   * 锁屏 / 切后台继续播放的关键：
+   * 整篇朗读从头到尾只复用同一个 <audio>（player）——每句读完只是在 ended 回调里同步换 src 接着播，
+   * 不在后台新建 Audio、不先 pause 再播，再配合 Media Session（锁屏控制条 + 播放状态 + 进度）。
+   */
+  let player: HTMLAudioElement | null = null;
+  /** 已经 fetch 好的下一句：index → blob URL（ended 时同步换 src，后台切句不用等网络） */
+  const prefetched = new Map<number, string>();
+  /** 正在拉取的预取任务：index → AbortController */
+  const prefetchJobs = new Map<number, AbortController>();
+  /** player 当前装的是第几句 */
   let audioIndex = -1;
-  const audioPool = new Map<number, HTMLAudioElement>();
+  /** player 元素上绑定的回调属于哪一轮装载（ensurePlayer 只绑一次监听，用 token 让旧回调作废） */
+  let handlerToken = 0;
   let pendingSeekFrac = 0;
   let retryCount = 0;
   let wantPlay = false;
@@ -333,71 +344,138 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   // ============================== 播放引擎 ==============================
-  function clearPool() {
-    for (const a of audioPool.values()) {
-      a.onloadedmetadata = null;
-      a.oncanplay = null;
-      a.onplaying = null;
-      a.onwaiting = null;
-      a.onpause = null;
-      a.onended = null;
-      a.onerror = null;
+  /** 取消并回收某一句的预取（blob URL / 在途请求） */
+  function revokePrefetched(index: number) {
+    const url = prefetched.get(index);
+    if (url) {
+      prefetched.delete(index);
       try {
-        a.pause();
-        a.src = '';
+        URL.revokeObjectURL(url);
       } catch {
         /* ignore */
       }
     }
-    audioPool.clear();
-    audio = null;
-    audioIndex = -1;
-  }
-
-  function prunePool() {
-    for (const idx of [...audioPool.keys()]) {
-      if (idx < currentIndex.value - 1 || idx > currentIndex.value + 3) {
-        const a = audioPool.get(idx);
-        if (a && a !== audio) {
-          try {
-            a.src = '';
-          } catch {
-            /* ignore */
-          }
-          audioPool.delete(idx);
-        }
+    const job = prefetchJobs.get(index);
+    if (job) {
+      prefetchJobs.delete(index);
+      try {
+        job.abort();
+      } catch {
+        /* ignore */
       }
     }
   }
 
-  function getAudio(index: number): HTMLAudioElement {
-    let a = audioPool.get(index);
-    if (!a) {
-      a = new Audio();
-      a.preload = 'auto';
-      a.src = ttsUrl(index, voiceId.value);
-      a.playbackRate = rate.value;
-      audioPool.set(index, a);
+  /** 停止并清空所有预取（换文章 / 换音色时）；player 仍保留（同一个元素贯穿整篇） */
+  function clearPool() {
+    for (const idx of new Set([...prefetched.keys(), ...prefetchJobs.keys()])) revokePrefetched(idx);
+    if (player) {
+      try {
+        player.pause();
+        player.removeAttribute('src');
+        player.load();
+      } catch {
+        /* ignore */
+      }
     }
-    return a;
+    audioIndex = -1;
+    handlerToken = -1;
   }
 
-  /** 预取后两句：提前让浏览器把音频拉下来，切句时无缝衔接 */
+  /** 丢掉离当前位置太远的预取，省内存 */
+  function prunePool() {
+    for (const idx of [...prefetched.keys()]) {
+      if (idx < currentIndex.value - 1 || idx > currentIndex.value + 4) revokePrefetched(idx);
+    }
+    for (const idx of [...prefetchJobs.keys()]) {
+      if (idx < currentIndex.value - 1 || idx > currentIndex.value + 4) revokePrefetched(idx);
+    }
+  }
+
+  /** 懒创建唯一的播放元素，并只绑一次事件监听（回调里用 handlerToken 判断是否属于当前一轮装载） */
+  function ensurePlayer(): HTMLAudioElement {
+    if (player) return player;
+    const el = new Audio();
+    el.preload = 'auto';
+    el.addEventListener('loadedmetadata', () => {
+      if (handlerToken !== playToken) return;
+      loaded.value = true;
+      applyPendingSeek();
+      updatePositionState();
+    });
+    el.addEventListener('canplay', () => {
+      if (handlerToken !== playToken) return;
+      if (wantPlay) buffering.value = false;
+    });
+    el.addEventListener('playing', () => {
+      if (handlerToken !== playToken) return;
+      playing.value = true;
+      buffering.value = false;
+      retryCount = 0;
+      startTicker();
+      setMediaState('playing');
+    });
+    el.addEventListener('waiting', () => {
+      if (handlerToken !== playToken) return;
+      if (wantPlay) buffering.value = true;
+    });
+    el.addEventListener('pause', () => {
+      if (handlerToken !== playToken) return;
+      if (!el.ended) {
+        playing.value = false;
+        setMediaState('paused');
+      }
+    });
+    el.addEventListener('ended', () => {
+      if (handlerToken !== playToken) return;
+      onSentenceEnded();
+    });
+    el.addEventListener('error', () => {
+      if (handlerToken !== playToken) return;
+      onAudioError();
+    });
+    // 播放中 timeupdate 约每秒 4 次：既刷新进度/定时，也在后台定时器被节流时兜底
+    el.addEventListener('timeupdate', () => {
+      if (handlerToken !== playToken) return;
+      tick();
+    });
+    player = el;
+    return el;
+  }
+
+  /**
+   * 预取后两句：用 fetch 拉成 blob，切句时同步换 src。
+   * 锁屏 / 后台切句不等网络、不依赖后台定时器，衔接更稳。
+   */
   function prefetch(index: number) {
     if (index < 0 || index >= sentences.value.length) return;
-    if (audioPool.has(index)) return;
-    const a = new Audio();
-    a.preload = 'auto';
-    a.src = ttsUrl(index, voiceId.value);
-    audioPool.set(index, a);
+    if (prefetched.has(index) || prefetchJobs.has(index)) return;
+    const vId = voiceId.value;
+    const ac = new AbortController();
+    prefetchJobs.set(index, ac);
+    fetch(ttsUrl(index, vId), { signal: ac.signal, credentials: 'same-origin' })
+      .then((res) => {
+        if (!res.ok) throw new Error(`tts ${res.status}`);
+        return res.blob();
+      })
+      .then((blob) => {
+        if (prefetchJobs.get(index) !== ac) return; // 已被取消 / 换了音色
+        prefetchJobs.delete(index);
+        if (blob.size < 400) throw new Error('tts empty');
+        prefetched.set(index, URL.createObjectURL(blob));
+      })
+      .catch(() => {
+        if (prefetchJobs.get(index) === ac) prefetchJobs.delete(index);
+        /* 预取失败不要紧：真正播这一句时会走直连 URL + 重试 */
+      });
   }
 
-  function applyPendingSeek(a: HTMLAudioElement) {
-    if (pendingSeekFrac <= 0) return;
-    const dur = a.duration;
+  function applyPendingSeek() {
+    if (!player || pendingSeekFrac <= 0) return;
+    const dur = player.duration;
     if (isFinite(dur) && dur > 0.2) {
       try {
-        a.currentTime = Math.min(dur - 0.08, Math.max(0, dur * pendingSeekFrac));
+        player.currentTime = Math.min(dur - 0.08, Math.max(0, dur * pendingSeekFrac));
       } catch {
         /* ignore */
       }
@@ -405,78 +483,43 @@ export const useReaderStore = defineStore('reader', () => {
     }
   }
 
+  /** 取这一句的音频地址：优先用预取好的 blob，其次直连接口（重试时带 _r 绕开缓存） */
+  function srcFor(index: number, retry = 0): string {
+    if (retry === 0) {
+      const blobUrl = prefetched.get(index);
+      if (blobUrl) {
+        prefetched.delete(index); // 转交给 player 使用，不能再 revoke
+        return blobUrl;
+      }
+    }
+    const s = sentences.value[index];
+    const base = api.ttsUrl(voiceId.value, s ? s.t : '');
+    return retry > 0 ? `${base}&_r=${retry}` : base;
+  }
+
   /**
    * 装载当前句的音频；autoplay = 是否立即播放
-   * 每一轮装载都有独立 token，旧音频的异步回调一律作废，避免快速切句时串音
+   * 全程复用同一个 player 元素：只换 src + 递增 token（旧回调作废），
+   * 在 ended 回调里同步调用的路径（onSentenceEnded → loadCurrent(true)）不经过任何 await，后台/锁屏也能接着播
    */
   function loadCurrent(autoplay: boolean) {
     const s = sentences.value[currentIndex.value];
     if (!s) return;
     wantPlay = autoplay;
     const token = (playToken += 1);
-    const a = getAudio(currentIndex.value);
-    if (audio && audio !== a) {
-      try {
-        audio.onended = null;
-        audio.onerror = null;
-        audio.pause();
-      } catch {
-        /* ignore */
-      }
-    }
-    audio = a;
+    const el = ensurePlayer();
+    handlerToken = token;
     audioIndex = currentIndex.value;
+    loaded.value = false;
     buffering.value = autoplay;
     errorPaused.value = false;
-    a.playbackRate = rate.value;
-    if (a.ended) {
-      try {
-        a.currentTime = 0;
-      } catch {
-        /* ignore */
-      }
-    }
-
-    a.onloadedmetadata = () => {
-      if (token !== playToken) return;
-      loaded.value = true;
-      applyPendingSeek(a);
-    };
-    a.oncanplay = () => {
-      if (token !== playToken) return;
-      if (wantPlay) buffering.value = false;
-    };
-    a.onplaying = () => {
-      if (token !== playToken) return;
-      playing.value = true;
-      buffering.value = false;
-      retryCount = 0;
-      startTicker();
-    };
-    a.onwaiting = () => {
-      if (token !== playToken) return;
-      if (wantPlay) buffering.value = true;
-    };
-    a.onpause = () => {
-      if (token !== playToken) return;
-      if (!a.ended) playing.value = false;
-    };
-    a.onended = () => {
-      if (token !== playToken) return;
-      onSentenceEnded();
-    };
-    a.onerror = () => {
-      if (token !== playToken) return;
-      onAudioError();
-    };
-
-    if (a.readyState >= 1) {
-      loaded.value = true;
-      applyPendingSeek(a);
-    }
+    el.src = srcFor(currentIndex.value);
+    el.playbackRate = rate.value;
+    updateMediaSession();
+    updatePositionState();
 
     if (autoplay) {
-      a.play().catch((err: unknown) => {
+      el.play().catch((err: unknown) => {
         if (token !== playToken) return;
         const name = (err as { name?: string })?.name;
         if (name === 'AbortError') return;
@@ -485,6 +528,7 @@ export const useReaderStore = defineStore('reader', () => {
         buffering.value = false;
         errorPaused.value = true;
         wantPlay = false;
+        setMediaState('paused');
       });
     } else {
       playing.value = false;
@@ -493,7 +537,6 @@ export const useReaderStore = defineStore('reader', () => {
 
     prefetch(currentIndex.value + 1);
     prefetch(currentIndex.value + 2);
-    updateMediaSession();
   }
 
   function onSentenceEnded() {
@@ -508,6 +551,7 @@ export const useReaderStore = defineStore('reader', () => {
       persistProgress();
       // 读完了就结束本轮：不管哪种定时模式都清掉，避免暂停后定时还在空转
       if (timerMode.value !== 'off') clearTimerState();
+      setMediaState('paused');
       dialogMode.value = 'finished';
       return;
     }
@@ -523,25 +567,34 @@ export const useReaderStore = defineStore('reader', () => {
     const resume = wantPlay;
     if (retryCount < 2 && resume) {
       retryCount += 1;
-      const old = audioPool.get(idx);
-      if (old) {
-        old.onloadedmetadata = old.oncanplay = old.onplaying = old.onwaiting = old.onpause = old.onended = old.onerror = null;
+      // 媒体元素出错后整个换掉，避免坏元素卡住后面的句子
+      if (player) {
         try {
-          old.src = '';
+          player.removeAttribute('src');
+          player.load();
         } catch {
           /* ignore */
         }
-        audioPool.delete(idx);
+        player = null;
       }
-      const s = sentences.value[idx];
-      if (s) {
-        const a = new Audio();
-        a.preload = 'auto';
-        a.src = `${api.ttsUrl(voiceId.value, s.t)}&_r=${retryCount}`;
-        a.playbackRate = rate.value;
-        audioPool.set(idx, a);
-      }
-      loadCurrent(true);
+      const el = ensurePlayer();
+      const token = (playToken += 1);
+      handlerToken = token;
+      audioIndex = idx;
+      loaded.value = false;
+      buffering.value = true;
+      errorPaused.value = false;
+      el.src = srcFor(idx, retryCount);
+      el.playbackRate = rate.value;
+      el.play().catch(() => {
+        if (token !== playToken) return;
+        playing.value = false;
+        buffering.value = false;
+        errorPaused.value = true;
+        wantPlay = false;
+      });
+      prefetch(idx + 1);
+      prefetch(idx + 2);
       return;
     }
     retryCount = 0;
@@ -549,12 +602,13 @@ export const useReaderStore = defineStore('reader', () => {
     playing.value = false;
     buffering.value = false;
     errorPaused.value = true;
+    setMediaState('paused');
     toast('语音合成开小差了，点播放键再试一次', 'error');
   }
 
   // ---------- 时间轴（按字数估算，平滑且与音频进度同步） ----------
   function tick() {
-    const a = audio;
+    const a = player;
     const ss = sentences.value;
     const s = ss[currentIndex.value];
     if (a && s) {
@@ -562,6 +616,7 @@ export const useReaderStore = defineStore('reader', () => {
       const frac = dur ? clamp(a.currentTime / dur, 0, 1) : 0;
       const est = ((s.start + s.t.length * frac) * SEC_PER_CHAR) / rate.value;
       elapsedSec.value = clamp(est, 0, totalSec.value);
+      updatePositionState();
     }
     if (timerMode.value === 'minutes') {
       const left = timerDeadline.value - Date.now();
@@ -587,7 +642,7 @@ export const useReaderStore = defineStore('reader', () => {
     if (!current.value) return;
     dialogMode.value = 'none';
     errorPaused.value = false;
-    const a = audio;
+    const a = player;
     if (!a || audioIndex !== currentIndex.value) {
       loadCurrent(true);
       return;
@@ -604,15 +659,17 @@ export const useReaderStore = defineStore('reader', () => {
       buffering.value = false;
       errorPaused.value = true;
       wantPlay = false;
+      setMediaState('paused');
     }
   }
 
   function pause() {
     wantPlay = false;
-    if (audio) audio.pause();
+    if (player) player.pause();
     playing.value = false;
     stopTicker();
     tick();
+    setMediaState('paused');
     persistProgress();
   }
 
@@ -707,8 +764,7 @@ export const useReaderStore = defineStore('reader', () => {
     rate.value = r;
     settings.value.rate = r;
     saveSettings();
-    if (audio) audio.playbackRate = r;
-    for (const a of audioPool.values()) a.playbackRate = r;
+    if (player) player.playbackRate = r;
     const a = current.value;
     if (a) {
       a.rate = r;
@@ -716,7 +772,7 @@ export const useReaderStore = defineStore('reader', () => {
       saveArticles();
       scheduleSyncProgress();
     }
-    if (audio) tick();
+    if (player) tick();
   }
 
   /** 换音色：保留当前句与播放意图，从当前句起用新音色继续 */
@@ -854,7 +910,7 @@ export const useReaderStore = defineStore('reader', () => {
     scheduleSyncProgress();
   }
 
-  // ---------- 媒体会话（锁屏 / 耳机控制条） ----------
+  // ---------- 媒体会话（锁屏 / 通知栏 / 耳机控制条）：锁屏后继续播 + 可控制 ----------
   function safeSetAction(ms: MediaSession, action: MediaSessionAction, handler: MediaSessionActionHandler | null) {
     try {
       ms.setActionHandler(action, handler);
@@ -863,24 +919,72 @@ export const useReaderStore = defineStore('reader', () => {
     }
   }
 
+  /** 同步锁屏 / 通知栏上的播放状态 */
+  function setMediaState(state: 'playing' | 'paused' | 'none') {
+    try {
+      if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) navigator.mediaSession.playbackState = state;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** 同步锁屏进度条（拖动锁屏进度条也会走 seekto 回调） */
+  function updatePositionState() {
+    try {
+      if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+      const ms = navigator.mediaSession;
+      if (typeof ms.setPositionState !== 'function') return;
+      const dur = totalSec.value;
+      if (!(dur > 0)) return;
+      ms.setPositionState({ duration: dur, position: clamp(elapsedSec.value, 0, dur), playbackRate: rate.value });
+    } catch {
+      /* 个别浏览器在进度为 0 或 rate 异常时会抛错，忽略 */
+    }
+  }
+
+  let mediaBound = false;
+  /** 锁屏 / 耳机按键 → 映射到播放器动作（只绑一次） */
+  function bindMediaHandlers() {
+    if (mediaBound || typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    mediaBound = true;
+    const ms = navigator.mediaSession;
+    safeSetAction(ms, 'play', () => void play());
+    safeSetAction(ms, 'pause', () => pause());
+    safeSetAction(ms, 'stop', () => pause());
+    safeSetAction(ms, 'nexttrack', () => nextPara());
+    safeSetAction(ms, 'previoustrack', () => prevPara());
+    safeSetAction(ms, 'seekbackward', (d) => seekBy(-((d as MediaSessionActionDetails)?.seekOffset || 15)));
+    safeSetAction(ms, 'seekforward', (d) => seekBy((d as MediaSessionActionDetails)?.seekOffset || 15));
+    safeSetAction(ms, 'seekto', (d) => {
+      const t = (d as MediaSessionActionDetails)?.seekTime;
+      if (typeof t === 'number') seekToSec(t);
+    });
+  }
+
   function updateMediaSession() {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     try {
       const ms = navigator.mediaSession;
       const a = current.value;
       if (typeof MediaMetadata !== 'undefined') {
+        const art: MediaImage[] = [];
+        try {
+          art.push({
+            src: new URL(`${import.meta.env.BASE_URL}icons/icon-192.png`, window.location.href).href,
+            sizes: '192x192',
+            type: 'image/png',
+          });
+        } catch {
+          /* ignore */
+        }
         ms.metadata = new MediaMetadata({
           title: a?.title || '听文',
           artist: `${voiceById(voiceId.value).name} · 听文`,
           album: a?.source || '听文',
+          artwork: art,
         });
       }
-      safeSetAction(ms, 'play', () => void play());
-      safeSetAction(ms, 'pause', () => pause());
-      safeSetAction(ms, 'nexttrack', () => nextPara());
-      safeSetAction(ms, 'previoustrack', () => prevPara());
-      safeSetAction(ms, 'seekbackward', () => seekBy(-15));
-      safeSetAction(ms, 'seekforward', () => seekBy(15));
+      bindMediaHandlers();
     } catch {
       /* ignore */
     }

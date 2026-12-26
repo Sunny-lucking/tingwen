@@ -229,6 +229,8 @@ function goRecent() {
           </button>
         </div>
 
+        <p class="p-tip">锁屏或切到后台后会继续朗读，可在锁屏界面暂停、切换段落</p>
+
         <p v-if="reader.errorPaused && !reader.playing" class="p-hint">
           音频没加载出来或被浏览器拦截了，点一下中间的播放键继续
         </p>
@@ -618,8 +620,15 @@ function goRecent() {
   border-color: var(--brand);
   color: var(--brand-dark);
 }
-.p-hint {
+.p-tip {
   order: 9;
+  margin: 8px 24px 0;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.p-hint {
+  order: 10;
   margin: 10px 24px 0;
   text-align: center;
   font-size: 12px;
@@ -751,6 +760,9 @@ function goRecent() {
   .p-chips {
     margin-top: 12px;
     padding: 0;
+  }
+  .p-tip {
+    margin: 8px 0 0;
   }
   .p-hint {
     margin: 10px 0 0;
