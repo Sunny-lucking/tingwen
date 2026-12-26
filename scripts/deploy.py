@@ -5,7 +5,7 @@
   - 已在本地执行 `VITE_BASE=/tw/ npm run build` 生成 web/dist（PowerShell：$env:VITE_BASE='/tw/'; npm run build）
   - 已设置环境变量 SSH_PASSWORD（root 密码）或 SSH_KEY（私钥路径）
 说明：
-  - 同机端口：8787 主站 peigexing、8788 卧底、8789 找茬、8790 挖矿、8791 资讯、8792 fitness、听文 = 8793
+  - 同机端口：8787 主站 peigexing、8788 卧底、8789 找茬、8790 挖矿、8791 资讯、8792 fitness、8793 jz、听文 = 8794
   - 线上路径 /opt/tingwen，systemd 服务 tingwen.service，Nginx 在 443 站点加 location /tw/
   - 语音合成需要服务器能访问 speech.platform.bing.com（部署末尾会自动探测一次）
 用法：
@@ -23,7 +23,7 @@ import paramiko
 HOST = "123.249.108.2"
 PORT = 22
 USER = "root"
-APP_PORT = 8793
+APP_PORT = 8794
 APP = "/opt/tingwen"
 STAMP = time.strftime("%Y%m%d-%H%M%S")
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -194,7 +194,14 @@ if not targets:
 for real in targets:
     txt = open(real, encoding="utf-8").read()
     if "location /tw/" in txt:
-        print("already configured:", real)
+        # 已配置过：只把 /tw/ 块里的反代端口同步成当前 APP_PORT（幂等）
+        new_txt, n = re.subn(r"(location /tw/ \\{{[^}}]*?proxy_pass http://127\\.0\\.0\\.1:)\\d+(;)", lambda m: m.group(1) + "{APP_PORT}" + m.group(2), txt, count=1, flags=re.S)
+        if n and new_txt != txt:
+            shutil.copy2(real, "/tmp/tingwen-backup-{STAMP}-" + os.path.basename(real))
+            open(real, "w", encoding="utf-8").write(new_txt)
+            print("updated /tw/ proxy port ->", "{APP_PORT}", "in", real)
+        else:
+            print("already configured:", real)
         continue
     i443 = txt.find("listen 443")
     m = re.search(r"location\\s+/\\s*\\{{", txt[i443:])
@@ -211,9 +218,9 @@ for real in targets:
     run(client, "nginx -t && systemctl reload nginx && echo 'nginx reloaded'")
     run(
         client,
-        "curl -s -o /dev/null -w 'local https /tw/ -> %{{http_code}}\\n' -k https://127.0.0.1/tw/; "
+        "curl -s -o /dev/null -w 'local https /tw/ -> %{http_code}\\n' -k https://127.0.0.1/tw/; "
         f"curl -s -m 8 -k https://127.0.0.1/tw/api/health; echo; "
-        "curl -s -m 8 -k -o /dev/null -w 'main site /api/health -> %{{http_code}}\\n' https://127.0.0.1/api/health",
+        "curl -s -m 8 -k -o /dev/null -w 'main site /api/health -> %{http_code}\\n' https://127.0.0.1/api/health",
     )
 
 

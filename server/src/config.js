@@ -13,7 +13,8 @@ for (const file of ['.env', '.env.local']) {
 }
 
 export const CONFIG = {
-  port: Number(process.env.PORT || 8793),
+  // 线上 8793 被 /opt/jz 占用，听文线上用 8794（本地开发在 .env 里显式写 PORT=8793）
+  port: Number(process.env.PORT || 8794),
   /** 线上同域子路径：https://<主站域名>/tw/ */
   basePath: '/tw',
   apiPrefix: '/tw/api',

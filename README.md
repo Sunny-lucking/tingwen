@@ -66,7 +66,7 @@ npm run dev                     # server: 8793 + web: 5176
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `PORT` | 8793 | 听文服务端口（同机 8787–8792 已被其它子站占用） |
+| `PORT` | 8794 | 听文服务端口（同机 8787–8792 为其它子站，8793 被 `/opt/jz` 占用；本地 `.env` 开发用 8793，线上由 deploy.py 写入 8794） |
 | `AUTH_VERIFY_URL` | `http://127.0.0.1:8787/api/auth/verify` | 主站验票接口 |
 | `MYSQL_*` | `peigexing@127.0.0.1` | 复用主站库；连不上时服务降级为匿名模式（仅关闭登录同步） |
 | `TTS_CONCURRENCY` | 1 | 上游并发，**保持 1**（见下方 TTS 说明） |
@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS tw_articles (
    $env:VITE_BASE='/tw/'; npm run build
    ```
 
-2. 设置 SSH 凭据并部署（上传 → `npm install --omit=dev` → 生成 `/opt/tingwen/.env`（复用主站 MySQL 配置）→ systemd `tingwen.service`（8793）→ Nginx 插入 `/tw/` 反代 → 验证 health 与 TTS 探测）：
+2. 设置 SSH 凭据并部署（上传 → `npm install --omit=dev` → 生成 `/opt/tingwen/.env`（复用主站 MySQL 配置、端口 8794）→ systemd `tingwen.service`（8794；8793 已被同机 `/opt/jz` 占用）→ Nginx 插入 `/tw/` 反代（已存在时只同步端口）→ 验证 health 与 TTS 探测）：
 
    ```powershell
    $env:SSH_PASSWORD='<root 密码>'; python scripts/deploy.py
@@ -137,6 +137,14 @@ CREATE TABLE IF NOT EXISTS tw_articles (
    ```
 
 3. 线上地址：`https://123.249.108.2/tw/`（与主站同域，登录 Cookie 天然共享；`/api/auth` 由主站现有 Nginx 规则处理）。
+
+**当前线上状态（2026-12-26 已部署）**
+
+- 地址：<https://123.249.108.2/tw/>（手机 / 桌面自适应）
+- 服务器：`/opt/tingwen`，systemd `tingwen.service`（active），监听 `127.0.0.1:8794`（8793 被同机 `/opt/jz` 占用）
+- Nginx：`/etc/nginx/sites-available/peigexing` 443 站点内新增 `location /tw/` → `http://127.0.0.1:8794`
+- 数据：`peigexing.tw_articles`（登录后同步用）；服务端可直连 `speech.platform.bing.com`，线上 TTS 合成正常，缓存目录 `/opt/tingwen/server/tts-cache`
+- 回滚：每次部署前自动备份到 `/tmp/tingwen-backup-<时间戳>/tingwen` 与 `/tmp/tingwen-backup-<时间戳>-peigexing`（Nginx 配置）
 
 ## 验证记录（2026-12-26，本地）
 
@@ -148,6 +156,13 @@ CREATE TABLE IF NOT EXISTS tw_articles (
   - 全程 32 次 TTS 请求 0 失败、0 控制台错误
 - 生产构建（`VITE_BASE=/tw/`，Express 同域托管）：`/tw/`、`/tw/setup`、`/tw/player` 刷新不 404，真实朗读正常，调试钩子已剔除
 - TTS 上游压力：复用长连接后连续 10 句新合成 10/10 成功（0.7–1.7s/句），3 路并发排队 3/3 成功
+
+### 线上验证（2026-12-26，`https://123.249.108.2/tw/`，Chrome headless 真实 TTS）
+
+- **11 项全部 PASS**：首页 200、`/tw/setup` 直接刷新正常、音色面板试听（萝莉音）成功、点「开始朗读」进入 `/tw/player` 并真实播放（`00:03` 起、逐句高亮）、已读句变灰、定时关闭 15 分钟生效（顶栏 `14:59` 胶囊）、桌面朗读台刷新后两栏正常且断点恢复、health `{ok:true, db:true, ttsCache.files:6}`、线上 8 次 TTS 请求全部 200、0 控制台错误 / 0 个 4xx-5xx
+- 静态缓存：`/tw/` 入口 `Cache-Control: no-cache, must-revalidate`；`/tw/assets/*` `max-age=604800`
+- 登录链路：`https://123.249.108.2/api/auth/me` → `200 {"user":null}`；未登录访问 `/tw/api/articles` → `401`（登录后才会同步）
+- 线上截图：工作区 `听文-实机截图/线上-*.png`（手机 6 张 + 桌面 1 张）
 
 ## 已知限制
 
