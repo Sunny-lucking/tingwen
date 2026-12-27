@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { AppHeader, LoginSheet, useAuthStore } from '@peigexing/auth-kit/vue';
+import { AppHeader, LoginSheet, useAuthStore, type HeaderBrand } from '@peigexing/auth-kit/vue';
 import ToastStack from '@/components/ToastStack.vue';
 import TwIconSprite from '@/components/TwIconSprite.vue';
 import ReaderDialog from '@/components/ReaderDialog.vue';
@@ -12,9 +12,15 @@ const auth = useAuthStore();
 const reader = useReaderStore();
 const bare = computed(() => !!route.meta.bare);
 
-// 共享头部（@peigexing/auth-kit/vue 的 AppHeader，与「小账本」同款）：
-// 品牌 logo 用听文的声波图标插槽替换，右侧保留「最近 N 篇」+ 任意门 + 登录/头像
-const brand = { name: '听文', sub: '把文章读给你听', ariaLabel: '听文首页' };
+// 共享头部（@peigexing/auth-kit/vue 的 AppHeader，与「小账本」同款，左上角培歌行标识参考「黄金矿工」）：
+// 左品牌（听 + 培歌行 / 听文 · READ ALOUD，点击回主站）+ 右「最近 N 篇」+ 任意门 + 登录 / 头像
+const brand: HeaderBrand = {
+  mark: '听',
+  name: '培歌行',
+  sub: '听文 · READ ALOUD',
+  to: 'https://123.249.108.2',
+  ariaLabel: '培歌行首页',
+};
 const count = computed(() => reader.articles.length);
 function goRecent(e: MouseEvent) {
   const el = document.getElementById('recent');
@@ -36,9 +42,6 @@ watch(
 <template>
   <TwIconSprite />
   <AppHeader v-if="!bare" :brand="brand" me-to="/me" me-external>
-    <template #logo>
-      <span class="tw-logo" aria-hidden="true"><svg class="tw-logo-ic"><use href="#i-wave" /></svg></span>
-    </template>
     <template #actions>
       <a href="#recent" class="tw-count" :title="count ? `最近 ${count} 篇` : '还没有朗读记录'" @click="goRecent">
         <svg class="tw-count-ic"><use href="#i-headphone" /></svg>最近 {{ count }} 篇
@@ -58,25 +61,7 @@ watch(
 </template>
 
 <style scoped>
-/* 共享头部插槽：听文声波 logo + 「最近 N 篇」入口 */
-.tw-logo {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: linear-gradient(150deg, #ff5a75, var(--brand) 48%, var(--brand-dark));
-  color: #fff;
-  display: grid;
-  place-items: center;
-  flex: none;
-  box-shadow: 0 4px 12px rgba(255, 43, 78, 0.26);
-}
-
-.tw-logo-ic {
-  width: 18px;
-  height: 18px;
-  display: block;
-}
-
+/* 共享头部 actions 插槽：「最近 N 篇」入口（左上角品牌字标用 AppHeader 默认的「听」翻面方块，见 brand.mark） */
 .tw-count {
   display: inline-flex;
   align-items: center;
@@ -104,18 +89,6 @@ watch(
   width: 14px;
   height: 14px;
   display: block;
-}
-
-@media (max-width: 420px) {
-  .tw-logo {
-    width: 28px;
-    height: 28px;
-  }
-
-  .tw-logo-ic {
-    width: 17px;
-    height: 17px;
-  }
 }
 
 @media (max-width: 390px) {

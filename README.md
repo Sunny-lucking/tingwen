@@ -7,6 +7,8 @@
 - 高保真设计稿：`../QwenWorkCN/workspace/听文-高保真设计.html`（8 屏设计 + 规范）
 - 实机截图：`C:\Users\93477\AppData\Roaming\QwenWorkCN\workspace\听文-实机截图\`
 
+> **v1.6 左上角换成培歌行标识（参考「黄金矿工」）**：头部品牌从「声波 logo + 听文」改为「**听** 字标（珊瑚红翻转方块，`brand.mark: '听'`）+ **培歌行** + 副标题「**听文 · READ ALOUD**」」，点击品牌回主站 `https://123.249.108.2`（`to`），`ariaLabel: 培歌行首页`，与「黄金矿工」（矿 + 培歌行 / 黄金矿工 · GOLD MINER）、「喵语翻译官」（喵 + 培歌行 / 喵语翻译官 · MEOW INTERPRETER）同一套写法；去掉听文 `#logo` 声波插槽及 `.tw-logo` 样式。桌面端朗读台 `PlayerView` 的自有顶栏 `.pl-top` 左上角同步改为「听 + 培歌行 + 听文 · 朗读台」（移动端播放页仍保留「正在朗读」导航不叠头）。线上 `header.mjs` 9 项全 PASS（桌面 / 手机首页、/tw/setup、桌面朗读台、任意门、登录弹层、无控制台错误）。
+>
 > **v1.5 音质小升级（不接外部 TTS，Edge 免费源内能做的）**：① 合成码率 48kbps → **96kbps**（`OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3`，声音更清亮、少一点编码造成的发闷；缓存键加 `mp3-96k` 前缀让旧缓存自然失效）；② 新增第 19 个音色 **晓萱**（`zh-CN-XiaoxuanNeural`，不在 Edge 朗读菜单里但接口实测可用；盲听对比晓晓评为「更温润、有叙事感、像在耳边轻声讲述」，归入「情感」页签、角标「新」）；③ 音色面板高度 706→768px 以完整展示 7 个情感音色。**关于「更像真人」**：Edge 免费源已到上限（拒绝 `express-as` 等情感风格；百度 fanyi 音色不稳定；魔搭 CosyVoice2 演示接口调用报 `error: null`/`Session not found` 不通；线上服务器 2 核 1.7G 无 GPU，跑不了本地大模型）——要真人感需接大模型 TTS（硅基流动 CosyVoice2 / 火山豆包语音 / 阿里百炼 CosyVoice / 讯飞 / Azure，均需 API Key），用户暂缓，后续只要给 Key 即可在 `lib/tts.js` 加 provider + 回退。
 >
 > **v1.4 锁屏 / 切后台继续播放**：播放引擎从「每句 new Audio + 预取池」重构为**整篇只复用同一个 `<audio>`（player）**——每句读完在 `ended` 回调里**同步**换 `src` 继续 `play()`（不新建元素、不先 pause），下一句提前用 `fetch` 拉成 blob URL 再切（后台切句不等网络）；`Media Session` 补全：元数据（标题 / 音色 / 封面图标）、`playbackState`、`setPositionState`（锁屏进度条可拖 → `seekto`），并注册 `play / pause / stop / nexttrack / previoustrack / seekbackward / seekforward / seekto` 锁屏与耳机按键；进度与定时同时挂在 `timeupdate` 上（后台定时器被节流也能按时到点暂停）；新增 PWA `manifest.webmanifest` + 192/512/apple-touch 图标（可「添加到主屏幕」独立打开），播放页底部加提示「锁屏或切到后台后会继续朗读」。实测（Chrome 无头，用探针统计 `new Audio()` 次数）：整篇切句 `audioCount` 恒为 1，页面隐藏（后台）状态下逐句推进、`playbackState=playing`、后台改语速仍同一元素、后台 1 分钟定时到点自动暂停并弹断点卡片、`paused` 同步到锁屏状态。注意：微信内置浏览器等宿主可能自行限制后台播放，建议系统浏览器或「添加到主屏幕」后使用。
@@ -32,7 +34,7 @@
 | 读完弹窗 | 自然读完或「播完本篇」到点：本篇已读完 → 再听一遍 / 返回首页 |
 | 断点与同步 | 本地 `localStorage` 保存文章库（最多 30 篇）、音色、语速、断点；登录后与 `tw_articles` 双向合并（同一 id 取 `updatedAt` 较新的一份） |
 | 锁屏 / 后台续播（v1.4） | 整篇复用同一个 `<audio>`、ended 内同步换源接着播 + 预取 blob；Media Session 元数据 / 播放状态 / 进度条 / 锁屏与耳机按键（播放、暂停、上一段、下一段、±15 秒、拖动进度）；后台定时到点照常暂停弹断点卡；PWA manifest + 图标可添加到主屏幕 |
-| 头部（共享组件） | 小账本同款 `AppHeader`：声波 logo + 听文 + 副标题「把文章读给你听」；右侧「最近 N 篇」+ 任意门 + 登录 / 头像（→ 主站 `/me`） |
+| 头部（共享组件） | 小账本同款 `AppHeader`，左上角**培歌行标识**（参考黄金矿工）：珊瑚红方块字标「听」+ 培歌行 + 副标题「听文 · READ ALOUD」（点击回主站）；右侧「最近 N 篇」+ 任意门 + 登录 / 头像（→ 主站 `/me`）；桌面朗读台顶栏左上角同为「听 + 培歌行 + 听文 · 朗读台」 |
 
 ## 技术栈
 

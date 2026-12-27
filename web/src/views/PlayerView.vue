@@ -89,10 +89,11 @@ function goRecent() {
   <main v-if="a" class="player">
     <!-- 桌面端顶栏 -->
     <header class="pl-top">
+      <!-- 左上角培歌行标识（参考「黄金矿工」）：听字标 + 培歌行 + 听文 · 朗读台 -->
       <div class="brand">
-        <span class="logo"><svg class="ic"><use href="#i-wave" /></svg></span>
-        <span class="word">听文</span>
-        <span class="tag">朗读台</span>
+        <span class="logo pl-mark" aria-hidden="true">听</span>
+        <span class="word">培歌行</span>
+        <span class="tag">听文 · 朗读台</span>
       </div>
       <div class="pl-top-r">
         <button class="pl-link" type="button" @click="goRecent">
@@ -252,6 +253,11 @@ function goRecent() {
 /* ---------- 桌面端顶栏（移动端隐藏） ---------- */
 .pl-top {
   display: none;
+}
+.pl-mark {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0;
 }
 .pl-top-r {
   display: flex;
