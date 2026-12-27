@@ -414,6 +414,8 @@ export const useReaderStore = defineStore('reader', () => {
       retryCount = 0;
       startTicker();
       setMediaState('playing');
+      shellStopping = false;
+      shellCall('play');
     });
     el.addEventListener('waiting', () => {
       if (handlerToken !== playToken) return;
@@ -424,6 +426,7 @@ export const useReaderStore = defineStore('reader', () => {
       if (!el.ended) {
         playing.value = false;
         setMediaState('paused');
+        if (!shellStopping) shellCall('pause');
       }
     });
     el.addEventListener('ended', () => {
@@ -517,6 +520,7 @@ export const useReaderStore = defineStore('reader', () => {
     el.playbackRate = rate.value;
     updateMediaSession();
     updatePositionState();
+    shellCall('meta');
 
     if (autoplay) {
       el.play().catch((err: unknown) => {
@@ -552,6 +556,7 @@ export const useReaderStore = defineStore('reader', () => {
       // 读完了就结束本轮：不管哪种定时模式都清掉，避免暂停后定时还在空转
       if (timerMode.value !== 'off') clearTimerState();
       setMediaState('paused');
+      shellCall('stop');
       dialogMode.value = 'finished';
       return;
     }
@@ -603,6 +608,7 @@ export const useReaderStore = defineStore('reader', () => {
     buffering.value = false;
     errorPaused.value = true;
     setMediaState('paused');
+    shellCall('pause');
     toast('语音合成开小差了，点播放键再试一次', 'error');
   }
 
@@ -670,6 +676,7 @@ export const useReaderStore = defineStore('reader', () => {
     stopTicker();
     tick();
     setMediaState('paused');
+    if (!shellStopping) shellCall('pause');
     persistProgress();
   }
 
@@ -910,6 +917,78 @@ export const useReaderStore = defineStore('reader', () => {
     scheduleSyncProgress();
   }
 
+  // ---------- 培歌行 App（Android 套壳）后台播放桥（v1.8） ----------
+  // 壳（peigexing-shell 1.4+）注入 window.PeigexingShell：
+  //   mediaPlay(title, sub) 开始朗读 → 壳启动前台服务（媒体通知 + MediaSession + WakeLock），切后台 / 锁屏继续播
+  //   mediaPause(title, sub) 暂停（通知变暂停态，可从通知 / 锁屏继续）
+  //   mediaMeta(title, sub)  只更新通知标题 / 副标题（换音色、换文章）
+  //   mediaStop()            结束朗读 → 关闭通知并结束后台服务
+  // 通知栏 / 锁屏 / 耳机按键 → 壳调用 window.__pgShellMediaCommand(cmd)（toggle / play / pause / next / prev / stop）
+  interface ShellBridge {
+    mediaPlay?: (title: string, sub: string) => void;
+    mediaPause?: (title: string, sub: string) => void;
+    mediaMeta?: (title: string, sub: string) => void;
+    mediaStop?: () => void;
+  }
+
+  /** 壳指令 stop 触发的暂停：不要再回传 mediaPause，避免把刚关掉的原生通知又点亮 */
+  let shellStopping = false;
+
+  function shellBridge(): ShellBridge | null {
+    if (typeof window === 'undefined') return null;
+    const bridge = (window as unknown as { PeigexingShell?: ShellBridge }).PeigexingShell;
+    return bridge && typeof bridge.mediaPlay === 'function' ? bridge : null;
+  }
+
+  function shellCall(kind: 'play' | 'pause' | 'meta' | 'stop') {
+    const b = shellBridge();
+    if (!b) return;
+    try {
+      if (kind === 'stop') {
+        b.mediaStop?.();
+        return;
+      }
+      const title = current.value?.title || '听文';
+      const sub = `${voiceById(voiceId.value).name} · 听文`;
+      if (kind === 'play') b.mediaPlay?.(title, sub);
+      else if (kind === 'pause') b.mediaPause?.(title, sub);
+      else b.mediaMeta?.(title, sub);
+    } catch {
+      /* 壳侧异常不影响网页播放 */
+    }
+  }
+
+  /** 壳的通知栏 / 锁屏 / 耳机按键指令 → 播放器动作（只注册一次） */
+  function bindShellCommands() {
+    if (typeof window === 'undefined') return;
+    (window as unknown as { __pgShellMediaCommand?: (cmd: string) => void }).__pgShellMediaCommand = (cmd: string) => {
+      switch (cmd) {
+        case 'toggle':
+          toggle();
+          break;
+        case 'play':
+          void play();
+          break;
+        case 'pause':
+          pause();
+          break;
+        case 'next':
+          nextPara();
+          break;
+        case 'prev':
+          prevPara();
+          break;
+        case 'stop':
+          shellStopping = true;
+          pause();
+          shellCall('stop');
+          break;
+        default:
+          break;
+      }
+    };
+  }
+
   // ---------- 媒体会话（锁屏 / 通知栏 / 耳机控制条）：锁屏后继续播 + 可控制 ----------
   function safeSetAction(ms: MediaSession, action: MediaSessionAction, handler: MediaSessionActionHandler | null) {
     try {
@@ -1114,6 +1193,7 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   bootstrap();
+  bindShellCommands();
 
   return {
     // state

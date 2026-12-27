@@ -7,6 +7,8 @@
 - 高保真设计稿：`../QwenWorkCN/workspace/听文-高保真设计.html`（8 屏设计 + 规范）
 - 实机截图：`C:\Users\93477\AppData\Roaming\QwenWorkCN\workspace\听文-实机截图\`
 
+> **v1.8 培歌行 App（安卓壳）后台播放**：壳 `peigexing-shell` 升级到 **1.4（versionCode 5）**，新增前台服务 `PlaybackService`（`foregroundServiceType="mediaPlayback"`，`FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_MEDIA_PLAYBACK` 权限）+ `PlaybackReceiver` + `PARTIAL_WAKE_LOCK`，切到后台 / 锁屏后 WebView 里的 `<audio>` 继续逐句朗读；通知栏 / 锁屏显示 MediaStyle + MediaSession 媒体卡片（标题 / 「音色 · 听文」，按钮：上一段 / 播放暂停 / 下一段 / 关闭）。网页侧（`stores/reader.ts`）新增壳桥：`window.PeigexingShell.mediaPlay / mediaPause / mediaMeta / mediaStop`，并注册 `window.__pgShellMediaCommand(cmd)` 接收通知栏 / 锁屏 / 耳机按键指令（toggle / play / pause / next / prev / stop → 对应播放器动作后回传状态）。普通浏览器里没有 `PeigexingShell` 时自动跳过；退出应用（finish）、划掉任务、读完最后一句时结束前台服务并移除通知。本地 + 线上用 mock 壳桥跑 `shell.mjs` 8 项全 PASS（开始朗读 → mediaPlay、暂停 → mediaPause、toggle 续播、next 换段、stop → mediaStop、无 4xx/5xx）；APK 做了构建与静态校验（aapt2：versionCode 5 / 权限 / service 类型 0x2；dex 含 PlaybackService / mediaPlay / dispatchShellMediaCommand 等），**未连真机**，后台播放与锁屏媒体控制需在手机上实测。
+>
 > **v1.7 接入「真人」音色（硅基流动 CosyVoice2 大模型 TTS，配 Key 即启用）**：免费 Edge 音色的拟真度有上限（见 v1.5），v1.7 把 TTS 做成可插拔并新增 8 个**真人音色**——`sf_claire` 真人·温柔女声、`sf_anna` 真人·知性女声、`sf_diana` 真人·元气少女、`sf_bella` 真人·热情女声、`sf_alex` 真人·沉稳男声、`sf_benjamin` 真人·低音男声、`sf_charles` 真人·磁性男声、`sf_david` 真人·阳光男声，走硅基流动（OpenAI 兼容 `POST {base}/v1/audio/speech`，`model=FunAudioLLM/CosyVoice2-0.5B`，`voice=<model>:<claire…>`，`response_format=mp3`，`speed=1`、`gain=0`）。**启用条件**：服务端 `.env` 配 `SILICONFLOW_API_KEY`（`deploy.py` 会保留这三个变量；`SILICONFLOW_BASE_URL` 可指向兼容网关，`TTS_REAL_MODEL` 可换模型）。未配 Key 时这组音色对前端**完全隐藏**（`GET /tw/api/voices` → `{ voices, real: false }`，仍是 19 种，与 v1.6 完全一致）；配 Key 后首页 / 设置页显示 27 种，音色面板在「全部」后多出「真人」页签（8 个，紫色「真人」角标，且「全部」列表里排最前）。**稳定性**：真人请求失败 / 超时（25s）/ 句子超过 190 字时自动回退到该音色对应的 Edge 档位（`[tts] 真人音色失败，回退 Edge` 日志），连续 3 次失败熔断 60 秒直接走 Edge；真人音频按 `sf|<model>|<id>|<sfVoice>|<text>` 单独缓存，回退结果不写真人缓存（下次仍优先试真人）。前端启动时（挂载前）并行拉 `/tw/api/voices` 校准 `real` 标志并记到 `localStorage.tw_real_tts`。本地用 mock 服务验证了请求体、27 种列表、试听 / 播放 / 换音色、401 回退、断网回退与熔断；**真实 Key 的听感、延迟与计费待 Key 到位后在线上实测**。
 >
 > **v1.6 左上角换成培歌行标识（参考「黄金矿工」）**：头部品牌从「声波 logo + 听文」改为「**听** 字标（珊瑚红翻转方块，`brand.mark: '听'`）+ **培歌行** + 副标题「**听文 · READ ALOUD**」」，点击品牌回主站 `https://123.249.108.2`（`to`），`ariaLabel: 培歌行首页`，与「黄金矿工」（矿 + 培歌行 / 黄金矿工 · GOLD MINER）、「喵语翻译官」（喵 + 培歌行 / 喵语翻译官 · MEOW INTERPRETER）同一套写法；去掉听文 `#logo` 声波插槽及 `.tw-logo` 样式。桌面端朗读台 `PlayerView` 的自有顶栏 `.pl-top` 左上角同步改为「听 + 培歌行 + 听文 · 朗读台」（移动端播放页仍保留「正在朗读」导航不叠头）。线上 `header.mjs` 9 项全 PASS（桌面 / 手机首页、/tw/setup、桌面朗读台、任意门、登录弹层、无控制台错误）。
@@ -36,6 +38,7 @@
 | 读完弹窗 | 自然读完或「播完本篇」到点：本篇已读完 → 再听一遍 / 返回首页 |
 | 断点与同步 | 本地 `localStorage` 保存文章库（最多 30 篇）、音色、语速、断点；登录后与 `tw_articles` 双向合并（同一 id 取 `updatedAt` 较新的一份） |
 | 锁屏 / 后台续播（v1.4） | 整篇复用同一个 `<audio>`、ended 内同步换源接着播 + 预取 blob；Media Session 元数据 / 播放状态 / 进度条 / 锁屏与耳机按键（播放、暂停、上一段、下一段、±15 秒、拖动进度）；后台定时到点照常暂停弹断点卡；PWA manifest + 图标可添加到主屏幕 |
+| App 后台播放（v1.8） | 培歌行安卓壳（peigexing-shell 1.4+）：`PlaybackService` 前台服务（mediaPlayback）+ `MediaSession` + `PARTIAL_WAKE_LOCK`，切应用 / 锁屏后继续朗读；通知栏 / 锁屏媒体卡片（标题、音色、上一段 / 播放暂停 / 下一段 / 关闭）；网页经 `PeigexingShell.mediaPlay/mediaPause/mediaMeta/mediaStop` 上报状态，经 `__pgShellMediaCommand` 接收控制指令 |
 | 头部（共享组件） | 小账本同款 `AppHeader`，左上角**培歌行标识**（参考黄金矿工）：珊瑚红方块字标「听」+ 培歌行 + 副标题「听文 · READ ALOUD」（点击回主站）；右侧「最近 N 篇」+ 任意门 + 登录 / 头像（→ 主站 `/me`）；桌面朗读台顶栏左上角同为「听 + 培歌行 + 听文 · 朗读台」 |
 
 ## 技术栈
