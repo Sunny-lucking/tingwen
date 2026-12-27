@@ -7,6 +7,8 @@
 - 高保真设计稿：`../QwenWorkCN/workspace/听文-高保真设计.html`（8 屏设计 + 规范）
 - 实机截图：`C:\Users\93477\AppData\Roaming\QwenWorkCN\workspace\听文-实机截图\`
 
+> **v1.7 接入「真人」音色（硅基流动 CosyVoice2 大模型 TTS，配 Key 即启用）**：免费 Edge 音色的拟真度有上限（见 v1.5），v1.7 把 TTS 做成可插拔并新增 8 个**真人音色**——`sf_claire` 真人·温柔女声、`sf_anna` 真人·知性女声、`sf_diana` 真人·元气少女、`sf_bella` 真人·热情女声、`sf_alex` 真人·沉稳男声、`sf_benjamin` 真人·低音男声、`sf_charles` 真人·磁性男声、`sf_david` 真人·阳光男声，走硅基流动（OpenAI 兼容 `POST {base}/v1/audio/speech`，`model=FunAudioLLM/CosyVoice2-0.5B`，`voice=<model>:<claire…>`，`response_format=mp3`，`speed=1`、`gain=0`）。**启用条件**：服务端 `.env` 配 `SILICONFLOW_API_KEY`（`deploy.py` 会保留这三个变量；`SILICONFLOW_BASE_URL` 可指向兼容网关，`TTS_REAL_MODEL` 可换模型）。未配 Key 时这组音色对前端**完全隐藏**（`GET /tw/api/voices` → `{ voices, real: false }`，仍是 19 种，与 v1.6 完全一致）；配 Key 后首页 / 设置页显示 27 种，音色面板在「全部」后多出「真人」页签（8 个，紫色「真人」角标，且「全部」列表里排最前）。**稳定性**：真人请求失败 / 超时（25s）/ 句子超过 190 字时自动回退到该音色对应的 Edge 档位（`[tts] 真人音色失败，回退 Edge` 日志），连续 3 次失败熔断 60 秒直接走 Edge；真人音频按 `sf|<model>|<id>|<sfVoice>|<text>` 单独缓存，回退结果不写真人缓存（下次仍优先试真人）。前端启动时（挂载前）并行拉 `/tw/api/voices` 校准 `real` 标志并记到 `localStorage.tw_real_tts`。本地用 mock 服务验证了请求体、27 种列表、试听 / 播放 / 换音色、401 回退、断网回退与熔断；**真实 Key 的听感、延迟与计费待 Key 到位后在线上实测**。
+>
 > **v1.6 左上角换成培歌行标识（参考「黄金矿工」）**：头部品牌从「声波 logo + 听文」改为「**听** 字标（珊瑚红翻转方块，`brand.mark: '听'`）+ **培歌行** + 副标题「**听文 · READ ALOUD**」」，点击品牌回主站 `https://123.249.108.2`（`to`），`ariaLabel: 培歌行首页`，与「黄金矿工」（矿 + 培歌行 / 黄金矿工 · GOLD MINER）、「喵语翻译官」（喵 + 培歌行 / 喵语翻译官 · MEOW INTERPRETER）同一套写法；去掉听文 `#logo` 声波插槽及 `.tw-logo` 样式。桌面端朗读台 `PlayerView` 的自有顶栏 `.pl-top` 左上角同步改为「听 + 培歌行 + 听文 · 朗读台」（移动端播放页仍保留「正在朗读」导航不叠头）。线上 `header.mjs` 9 项全 PASS（桌面 / 手机首页、/tw/setup、桌面朗读台、任意门、登录弹层、无控制台错误）。
 >
 > **v1.5 音质小升级（不接外部 TTS，Edge 免费源内能做的）**：① 合成码率 48kbps → **96kbps**（`OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3`，声音更清亮、少一点编码造成的发闷；缓存键加 `mp3-96k` 前缀让旧缓存自然失效）；② 新增第 19 个音色 **晓萱**（`zh-CN-XiaoxuanNeural`，不在 Edge 朗读菜单里但接口实测可用；盲听对比晓晓评为「更温润、有叙事感、像在耳边轻声讲述」，归入「情感」页签、角标「新」）；③ 音色面板高度 706→768px 以完整展示 7 个情感音色。**关于「更像真人」**：Edge 免费源已到上限（拒绝 `express-as` 等情感风格；百度 fanyi 音色不稳定；魔搭 CosyVoice2 演示接口调用报 `error: null`/`Session not found` 不通；线上服务器 2 核 1.7G 无 GPU，跑不了本地大模型）——要真人感需接大模型 TTS（硅基流动 CosyVoice2 / 火山豆包语音 / 阿里百炼 CosyVoice / 讯飞 / Azure，均需 API Key），用户暂缓，后续只要给 Key 即可在 `lib/tts.js` 加 provider + 回退。
@@ -26,7 +28,7 @@
 | 首页 | 从剪贴板一键粘贴 / 手动粘贴（底部面板）/ 示例文章；「我的文章」列表带「全部 / 已保存」筛选、音色标签、书签标记与进度条，点一下从断点续听 |
 | 保存文章 | 朗读设置页底部「保存文章 / 已保存」、播放页胶囊「保存文章 / 已保存」都可一键收藏；只保存不朗读也会进文章库；首页「已保存」可筛选与「移除」；先保存再朗读复用同一篇 |
 | 粘贴清洗 | 自动识别首行标题、按行分段、按中文标点切句；单段长文自动按 4 句分自然段；< 30 字提示 |
-| 朗读设置 | 改标题、字数与预计时长（字数 ÷ 260 ÷ 语速）、正文预览（查看全文）、19 种音色（试听 + 选择，6 个页签：全部 / 情感 / 女声 / 男声 / 助眠 / 播报）、5 档语速、定时预设 |
+| 朗读设置 | 改标题、字数与预计时长（字数 ÷ 260 ÷ 语速）、正文预览（查看全文）、19 种音色（配置 `SILICONFLOW_API_KEY` 后为 27 种：8 个真人音色 + 19 个 Edge 音色；试听 + 选择，页签：全部 / 真人（配 Key 才出现） / 情感 / 女声 / 男声 / 助眠 / 播报）、5 档语速、定时预设 |
 | 播放页 | 声波球随播放起伏；当前句柔红高亮、已读变灰；上一段 / ±15 秒 / 播放暂停 / 下一段；拖动进度条跳转；换音色不丢进度；移动端单列 + 桌面端「左正文 + 右播放卡片」 |
 | 音色 | 19 种。12 种基础：御姐音、萝莉音、少女音、温柔女声、知性女声、甜心女声、青年男声、大叔音、磁性男声、少年男声、新闻播报、评书旁白；7 种**情感**：台式软语、元气少女、夜听治愈、深情女声、深情男声、激情讲述（v1.3）+ 晓萱（v1.5）。支持按页签筛选与试听（试听统一念「你好呀，我是××音，接下来由我读给你听」） |
 | 语速 | 0.75x / 1.0x / 1.25x / 1.5x / 2.0x，`audio.playbackRate` 即时生效、不重置进度 |
@@ -52,8 +54,8 @@ tingwen/
 ├─ server/src/
 │  ├─ index.js             # 入口：/tw/api 路由、/tw/ 静态托管与 SPA 回退
 │  ├─ config.js / mysql.js
-│  ├─ lib/voices.js        # 19 种音色表（底层语音 + 语速/音高/音量档位）
-│  ├─ lib/tts.js           # 合成 + 长连接复用 + 队列 + 重试 + 磁盘缓存
+│  ├─ lib/voices.js        # 19 种 Edge 音色表 + 8 个真人音色（REAL_VOICES，配 Key 才启用）+ 回退档位
+│  ├─ lib/tts.js           # 合成（Edge 长连接 / 硅基流动 CosyVoice2）+ 队列 + 重试 + 回退熔断 + 磁盘缓存
 │  └─ routes/tts.js, routes/articles.js
 └─ web/src/
    ├─ lib/text.ts          # 清洗、切句、时长估算、格式化
@@ -84,6 +86,9 @@ npm run dev                     # server: 8793 + web: 5176
 | `AUTH_VERIFY_URL` | `http://127.0.0.1:8787/api/auth/verify` | 主站验票接口 |
 | `MYSQL_*` | `peigexing@127.0.0.1` | 复用主站库；连不上时服务降级为匿名模式（仅关闭登录同步） |
 | `TTS_CONCURRENCY` | 1 | 上游并发，**保持 1**（见下方 TTS 说明） |
+| `SILICONFLOW_API_KEY` | （空 = 不启用） | 硅基流动 API Key（`sk-…`）；配置后启用 8 个「真人」音色（CosyVoice2-0.5B），不配则音色列表保持 19 个；只写在服务器 `/opt/tingwen/.env`，`deploy.py` 重新部署时会保留 |
+| `SILICONFLOW_BASE_URL` | `https://api.siliconflow.cn` | 可选，兼容同协议的网关地址 |
+| `TTS_REAL_MODEL` | `FunAudioLLM/CosyVoice2-0.5B` | 可选，真人音色使用的模型 id |
 | `VITE_PORT` / `VITE_AUTH_TARGET` / `VITE_API_TARGET` | 5176 / 8787 / 8793 | 本地开发端口与代理 |
 | `VITE_BASE` | `/`（线上 `/tw/`） | 前端构建子路径 |
 
@@ -101,6 +106,14 @@ npm run dev                     # server: 8793 + web: 5176
 3. **偶发断流**（`no turn.end`）：退避重试最多 5 次（250 / 700 / 1400 / 2400ms）；客户端音频 `error` 再补 2 次带 `_r` 参数的重试，仍失败则提示「点播放键再试一次」。
 4. **缓存**：`GET /tw/api/tts?voice=&text=` 按 `sha1(音色|语音|语速|音高|音量|文本)` 存盘 `server/tts-cache/*.mp3`，响应带 `Cache-Control: immutable`，前端浏览器按 URL 永久缓存；同句并发请求合并为一个任务。
 5. 语音合成需要服务器能访问 `speech.platform.bing.com`（部署脚本末尾会自动探测）。若线上服务器不能直连，该接口会返回 502，需要给服务配代理或更换 TTS 渠道（仅改 `lib/tts.js` 即可，前端接口不变）。
+
+**真人音色（v1.7，可选，配 `SILICONFLOW_API_KEY` 启用）**：
+
+- 音色表：`server/src/lib/voices.js` 的 `REAL_VOICES`（`provider:'siliconflow'` + `sfVoice` + `fallback` Edge 档位），前端 `web/src/lib/voices.ts` 的 `REAL_VOICES` 为展示副本；`realTtsEnabled()` 看 Key 是否配置，`allVoices()` / `findVoice()` / `publicVoices()` 自动按启用状态增减。
+- 合成：`lib/tts.js` 的 `synthesizeReal()` → `synthesizeSiliconFlow()`：`POST {base}/v1/audio/speech`，Bearer Key，body `{model, input, voice:"<model>:<sfVoice>", response_format:"mp3", speed:1, gain:0, stream:false}`，超时 25s；成功才写缓存 `sha1("sf|<model>|<id>|<sfVoice>|<text>")`。
+- 回退：`synthesize()` 捕获真人链路异常后改用 `voice.fallback` 的 Edge 档位（`id` 为 `<sf_id>-edge`，写 Edge 缓存），返回照常 200；连续 3 次失败熔断 60 秒。句子超过 190 字直接走回退（上游单句上限约 200 字）。
+- 前端：`main.ts` 挂载前 `await loadVoiceCapabilities()`；`availableVoices` / `availableTabs` 为响应式，启用后「真人」页签插在「全部」之后，真人音色在「全部 / 女声 / 男声」里也会出现。
+- 费用参考：CosyVoice2-0.5B 约 ¥0.05 / 千字符（一篇文章约 ¥0.15），新注册送 16 元免费额度。
 
 ### 接口清单（前缀 `/tw/api`）
 

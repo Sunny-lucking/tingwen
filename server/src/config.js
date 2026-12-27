@@ -32,12 +32,21 @@ export const CONFIG = {
     verifyUrl: (process.env.AUTH_VERIFY_URL || 'http://127.0.0.1:8787/api/auth/verify').trim(),
     internalSecret: (process.env.AUTH_INTERNAL_SECRET || '').trim(),
   },
-  // 语音合成（Microsoft Edge Read Aloud，免 Key）与本地磁盘缓存
+  // 语音合成与本地磁盘缓存
+  // - 默认：Microsoft Edge Read Aloud（免 Key）
+  // - 真人音色（v1.7）：硅基流动 CosyVoice2 大模型 TTS（OpenAI 兼容 /v1/audio/speech），配了 SILICONFLOW_API_KEY 才启用；
+  //   失败 / 超时自动回退到同名档位的 Edge 音色，朗读不中断
   tts: {
     cacheDir: path.join(ROOT, 'server', 'tts-cache'),
     maxTextLen: 200,
     concurrency: Math.max(1, Number(process.env.TTS_CONCURRENCY || 1)),
     timeoutMs: 20000,
+    siliconflow: {
+      key: (process.env.SILICONFLOW_API_KEY || '').trim(),
+      base: (process.env.SILICONFLOW_BASE_URL || 'https://api.siliconflow.cn').trim().replace(/\/+$/, ''),
+      model: (process.env.TTS_REAL_MODEL || 'FunAudioLLM/CosyVoice2-0.5B').trim(),
+      timeoutMs: Math.max(5000, Number(process.env.TTS_REAL_TIMEOUT_MS || 25000)),
+    },
   },
 };
 

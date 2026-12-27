@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { RATE_OPTIONS, useReaderStore } from '@/stores/reader';
 import { useToastStore } from '@/stores/toast';
-import { VOICES, voiceById } from '@/lib/voices';
+import { availableVoices, voiceById } from '@/lib/voices';
 import { estSeconds, fmtCount, fmtDurText, rateLabel } from '@/lib/text';
 import VoiceSheet from '@/components/VoiceSheet.vue';
 import TimerSheet from '@/components/TimerSheet.vue';
@@ -13,7 +13,7 @@ const router = useRouter();
 const reader = useReaderStore();
 const toast = useToastStore();
 const fullOpen = ref(false);
-const voiceCount = VOICES.length;
+const voiceCount = computed(() => availableVoices.value.length);
 
 const draft = computed(() => reader.draft);
 const voice = computed(() => voiceById(reader.voiceId));

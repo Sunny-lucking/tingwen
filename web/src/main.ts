@@ -4,6 +4,7 @@ import { configureAuthKit, useAuthStore } from '@peigexing/auth-kit/vue';
 import App from './App.vue';
 import router from './router';
 import { toast } from './stores/toast';
+import { loadVoiceCapabilities } from './lib/voices';
 import './styles/global.css';
 import '@peigexing/auth-kit/vue/style.css';
 
@@ -24,12 +25,9 @@ configureAuthKit({
   toast: (text, kind) => toast(text, kind === 'success' ? 'success' : 'info'),
 });
 
-// 先同步一次登录态（读取主站 Cookie p_session），再挂载路由，避免刷新后登录态闪动
+// 挂载前并行做两件事：同步登录态（读取主站 Cookie p_session）+ 拉音色能力（真人音色组是否启用），避免首屏列表跳变
 const auth = useAuthStore(pinia);
-auth
-  .refresh()
-  .catch(() => undefined)
-  .finally(() => {
-    app.use(router);
-    app.mount('#app');
-  });
+Promise.all([auth.refresh().catch(() => undefined), loadVoiceCapabilities()]).finally(() => {
+  app.use(router);
+  app.mount('#app');
+});

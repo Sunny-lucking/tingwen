@@ -117,18 +117,27 @@ tar xzf {REMOTE_TAR} -C "$APP"
 # .env：复用主站 /opt/peigexing/.env 里的 MySQL 与内网验票密钥，只写听文自己的端口与验票地址
 python3 - <<'PY'
 import re
+# 听文自己的可选配置（v1.7 真人音色 / 硅基流动 CosyVoice2）：线上已配置的优先保留，其次沿用主站同名变量
+REAL_KEYS = ["SILICONFLOW_API_KEY", "SILICONFLOW_BASE_URL", "TTS_REAL_MODEL"]
 keys = ["MYSQL_HOST","MYSQL_PORT","MYSQL_USER","MYSQL_PASSWORD","MYSQL_DATABASE","MYSQL_POOL_LIMIT","AUTH_INTERNAL_SECRET"]
 vals = {{}}
 try:
     for line in open("/opt/peigexing/.env", encoding="utf-8"):
         m = re.match(r"^([A-Z0-9_]+)=(.*)$", line.strip())
-        if m and m.group(1) in keys:
+        if m and (m.group(1) in keys or m.group(1) in REAL_KEYS):
+            vals[m.group(1)] = line.strip()
+except FileNotFoundError:
+    pass
+try:
+    for line in open("/opt/tingwen/.env", encoding="utf-8"):
+        m = re.match(r"^([A-Z0-9_]+)=(.*)$", line.strip())
+        if m and m.group(1) in REAL_KEYS:
             vals[m.group(1)] = line.strip()
 except FileNotFoundError:
     pass
 out = ["# 由 deploy.py 自动生成：与主站共用 MySQL peigexing 库（只建 tw_* 表）", "PORT={APP_PORT}",
        "AUTH_VERIFY_URL=http://127.0.0.1:8787/api/auth/verify", "TTS_CONCURRENCY=1"]
-for k in keys:
+for k in keys + REAL_KEYS:
     if k in vals:
         out.append(vals[k])
 if "MYSQL_DATABASE" not in vals:

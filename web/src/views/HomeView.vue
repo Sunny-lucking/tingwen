@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 import { useReaderStore } from '@/stores/reader';
 import { useToastStore } from '@/stores/toast';
 import { SAMPLE_ARTICLE } from '@/lib/samples';
-import { VOICES, voiceById } from '@/lib/voices';
+import { availableVoices, voiceById } from '@/lib/voices';
 import { estSeconds, fmtClock, fmtDurText } from '@/lib/text';
 import PasteSheet from '@/components/PasteSheet.vue';
 import type { Article } from '@/types';
@@ -15,7 +15,7 @@ const toast = useToastStore();
 
 const pasteOpen = ref(false);
 const pasteHint = ref('');
-const voiceCount = VOICES.length;
+const voiceCount = computed(() => availableVoices.value.length);
 /** 文章列表筛选：全部 / 已保存 */
 const tab = ref<'all' | 'saved'>('all');
 

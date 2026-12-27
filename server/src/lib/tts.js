@@ -5,9 +5,12 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { CONFIG } from '../config.js';
 
 /**
- * 语音合成（Edge Read Aloud，免 Key）+ 本地磁盘缓存
+ * 语音合成 + 本地磁盘缓存
+ * - Edge 音色（默认，免 Key）：见下方 synthesizeEdge 注释
+ * - 真人音色（v1.7，provider='siliconflow'）：调用硅基流动 CosyVoice2 的 OpenAI 兼容接口 `/v1/audio/speech`，
+ *   配 SILICONFLOW_API_KEY 才启用；失败 / 超时 / 句子过长时自动回退该音色的 Edge 档位（synthesize() 里兜底）
  *
- * 经验（实测）：
+ * Edge 经验（实测）：
  * - 上游对「频繁新建 WebSocket」很敏感，短时间多次握手常被直接 ECONNRESET；
  *   所以按底层语音（6 个中文神经语音）各保留一条长连接反复合成，断了由库自动重连 / 我们重建实例。
  * - 同一句并发请求合并为一个任务；全局并发默认 1（TTS_CONCURRENCY），排队合成。
@@ -52,9 +55,11 @@ function escapeXml(text) {
 }
 
 export function cacheKey(voice, text) {
-  return createHash('sha1')
-    .update(`${FMT_TAG}|${voice.id}|${voice.engine}|${voice.rate}|${voice.pitch}|${voice.volume || ''}|${text}`)
-    .digest('hex');
+  const base =
+    voice.provider === 'siliconflow'
+      ? `sf|${CONFIG.tts.siliconflow.model}|${voice.id}|${voice.sfVoice}|${text}`
+      : `${FMT_TAG}|${voice.id}|${voice.engine}|${voice.rate}|${voice.pitch}|${voice.volume || ''}|${text}`;
+  return createHash('sha1').update(base).digest('hex');
 }
 
 function fileOf(key) {
@@ -132,12 +137,121 @@ async function synthesizeOnce(voice, text) {
   }
 }
 
+/** 把合成好的 mp3 落盘到缓存文件（先写 .part 再原子改名） */
+async function writeCache(file, buf) {
+  await fsp.mkdir(CONFIG.tts.cacheDir, { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.part`;
+  await fsp.writeFile(tmp, buf);
+  await fsp.rename(tmp, file);
+}
+
+/** 硅基流动 CosyVoice2 一句话合成（返回 mp3 Buffer）；非 2xx / 非 mp3 都抛错，由上层回退 Edge */
+async function synthesizeSiliconFlow(voice, text) {
+  const { key, base, model, timeoutMs } = CONFIG.tts.siliconflow;
+  if (!key) throw new Error('siliconflow key missing');
+  const res = await fetch(`${base}/v1/audio/speech`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+      Accept: 'audio/mpeg',
+    },
+    body: JSON.stringify({
+      model,
+      input: text,
+      voice: `${model}:${voice.sfVoice}`,
+      response_format: 'mp3',
+      speed: 1,
+      gain: 0,
+      stream: false,
+    }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) {
+    const detail = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160);
+    throw new Error(`siliconflow http ${res.status} ${detail}`);
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (!looksLikeMp3(buf)) throw new Error(`siliconflow bad audio (${buf.length} bytes)`);
+  return buf;
+}
+
+/** 硅基流动接口单句上限约 200 字，留出余量；超过就直接走 Edge 回退 */
+const SILICONFLOW_MAX_LEN = 190;
+
+// 熔断：连续 3 次真人合成失败（Key 失效 / 欠费 / 接口挂了）后 60 秒内直接走 Edge，避免每句都白等两次超时
+const SF_BREAKER_THRESHOLD = 3;
+const SF_BREAKER_MS = 60000;
+let sfFailStreak = 0;
+let sfDownUntil = 0;
+
+/** 真人音色的合成：先试硅基流动（最多 2 次），仍失败就抛错交给 synthesize() 回退 Edge（不写缓存，下次还会再试真人） */
+async function synthesizeReal(voice, text) {
+  const key = cacheKey(voice, text);
+  const file = fileOf(key);
+  if (await readCached(file)) return { key, file, cached: true, via: 'siliconflow' };
+  if (inflight.has(key)) return inflight.get(key);
+
+  const job = (async () => {
+    await acquire();
+    try {
+      if (await readCached(file)) return { key, file, cached: true, via: 'siliconflow' };
+      if (text.length > SILICONFLOW_MAX_LEN) throw new Error(`text too long for siliconflow (${text.length})`);
+      if (Date.now() < sfDownUntil) throw new Error('siliconflow circuit open (recent failures)');
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const buf = await synthesizeSiliconFlow(voice, text);
+          sfFailStreak = 0;
+          await writeCache(file, buf);
+          return { key, file, cached: false, via: 'siliconflow' };
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 0) await sleep(400);
+        }
+      }
+      sfFailStreak += 1;
+      if (sfFailStreak >= SF_BREAKER_THRESHOLD) {
+        sfDownUntil = Date.now() + SF_BREAKER_MS;
+        sfFailStreak = 0;
+        console.warn('[tts] 真人音色连续失败，熔断 60 秒，期间直接走 Edge');
+      }
+      throw lastErr || new Error('siliconflow failed');
+    } finally {
+      release();
+      inflight.delete(key);
+    }
+  })();
+
+  inflight.set(key, job);
+  return job;
+}
+
 /**
  * 合成一句话，返回缓存文件路径；失败抛出异常
- * @param {object} voice 音色项（含 engine / rate / pitch）
+ * - Edge 音色：直接走 synthesizeEdge
+ * - 真人音色（provider='siliconflow'）：synthesizeReal，失败则回退同档位 Edge 音色并记录日志
+ * @param {object} voice 音色项（Edge：engine / rate / pitch；真人：provider / sfVoice / fallback）
  * @param {string} text 文本（≤ CONFIG.tts.maxTextLen）
  */
 export async function synthesize(voice, text) {
+  if (voice.provider !== 'siliconflow') return synthesizeEdge(voice, text);
+  try {
+    return await synthesizeReal(voice, text);
+  } catch (err) {
+    console.warn('[tts] 真人音色失败，回退 Edge：', voice.id, err?.message || err);
+    const fb = {
+      id: `${voice.id}-edge`,
+      engine: voice.fallback.engine,
+      rate: voice.fallback.rate,
+      pitch: voice.fallback.pitch,
+      volume: voice.fallback.volume || '',
+    };
+    return synthesizeEdge(fb, text);
+  }
+}
+
+async function synthesizeEdge(voice, text) {
   const key = cacheKey(voice, text);
   const file = fileOf(key);
 
@@ -154,10 +268,7 @@ export async function synthesize(voice, text) {
       for (let attempt = 0; attempt <= backoff.length; attempt += 1) {
         try {
           const buf = await synthesizeOnce(voice, text);
-          await fsp.mkdir(CONFIG.tts.cacheDir, { recursive: true });
-          const tmp = `${file}.${process.pid}.${Date.now()}.part`;
-          await fsp.writeFile(tmp, buf);
-          await fsp.rename(tmp, file);
+          await writeCache(file, buf);
           return { key, file, cached: false };
         } catch (err) {
           lastErr = err;

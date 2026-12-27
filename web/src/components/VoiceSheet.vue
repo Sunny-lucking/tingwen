@@ -1,12 +1,12 @@
 ﻿<script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useReaderStore } from '@/stores/reader';
-import { VOICES, VOICE_TABS, filterVoices, voiceById, type VoiceTabKey } from '@/lib/voices';
+import { availableTabs, availableVoices, filterVoices, voiceById, type VoiceTabKey } from '@/lib/voices';
 
 const emit = defineEmits<{ (e: 'close'): void }>();
 
 const reader = useReaderStore();
-const total = VOICES.length;
+const total = computed(() => availableVoices.value.length);
 const tab = ref<VoiceTabKey>('all');
 /** 面板里「选中」的候选音色，点底部按钮才真正应用 */
 const chosen = ref(reader.voiceId);
@@ -17,6 +17,7 @@ const chosenVoice = computed(() => voiceById(chosen.value));
 function badgeClass(badge: string): string {
   if (badge === '热门') return 'hot';
   if (badge === '助眠') return 'zm';
+  if (badge === '真人') return 'real';
   return 'new';
 }
 
@@ -48,7 +49,7 @@ function confirm() {
         </div>
         <div class="sh-tabs">
           <button
-            v-for="t in VOICE_TABS"
+            v-for="t in availableTabs"
             :key="t.key"
             type="button"
             :class="{ on: tab === t.key }"
@@ -192,6 +193,10 @@ function confirm() {
 .vr-badge.new {
   color: #2f6be0;
   background: #e8f0ff;
+}
+.vr-badge.real {
+  color: #fff;
+  background: linear-gradient(135deg, #7b5cff, #3d7bff);
 }
 .vr-desc {
   font-size: 11.5px;

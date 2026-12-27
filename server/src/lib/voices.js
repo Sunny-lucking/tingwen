@@ -1,3 +1,5 @@
+import { CONFIG } from '../config.js';
+
 /**
  * 听文 · 音色表（服务端权威版本）
  *
@@ -109,14 +111,85 @@ export const VOICES = [
   },
 ];
 
-export const VOICE_MAP = new Map(VOICES.map((v) => [v.id, v]));
+/**
+ * 真人音色（v1.7）：接入硅基流动 CosyVoice2 大模型 TTS（OpenAI 兼容 /v1/audio/speech）
+ * - 只有配置了 SILICONFLOW_API_KEY 才生效（realTtsEnabled()），未配置时整组对前端隐藏，音色列表仍是 19 个
+ * - sfVoice：硅基流动系统预置音色名，请求时拼成 `${model}:${sfVoice}`（alex/benjamin/charles/david 男声，anna/bella/claire/diana 女声）
+ * - fallback：接口失败 / 超时 / 句子过长时回退的 Edge 语音档位，保证朗读不中断
+ * - 前端 web/src/lib/voices.ts 存一份同 id 的 REAL_VOICES 展示副本
+ */
+export const REAL_VOICES = [
+  {
+    id: 'sf_claire', name: '真人·温柔女声', char: '真', tone: 'real', gender: 'female',
+    tags: ['真人感', '温柔', '陪伴感'], desc: '大模型真人声线：温柔亲切，像在耳边讲一个故事', badge: '真人', categories: ['真人'],
+    provider: 'siliconflow', sfVoice: 'claire',
+    fallback: { engine: 'zh-CN-XiaoxiaoNeural', rate: '-4%', pitch: '+0Hz' },
+  },
+  {
+    id: 'sf_anna', name: '真人·知性女声', char: '真', tone: 'real', gender: 'female',
+    tags: ['真人感', '沉稳', '知性'], desc: '大模型真人声线：沉稳大气，像听一档人文播客', badge: '真人', categories: ['真人'],
+    provider: 'siliconflow', sfVoice: 'anna',
+    fallback: { engine: 'zh-CN-XiaoxiaoNeural', rate: '-2%', pitch: '-2Hz' },
+  },
+  {
+    id: 'sf_diana', name: '真人·元气少女', char: '真', tone: 'real', gender: 'female',
+    tags: ['真人感', '活泼', '明亮'], desc: '大模型真人声线：轻快明亮，像跟朋友语音聊天', badge: '真人', categories: ['真人'],
+    provider: 'siliconflow', sfVoice: 'diana',
+    fallback: { engine: 'zh-CN-XiaoyiNeural', rate: '+0%', pitch: '+6Hz' },
+  },
+  {
+    id: 'sf_bella', name: '真人·热情女声', char: '真', tone: 'real', gender: 'female',
+    tags: ['真人感', '热情', '有起伏'], desc: '大模型真人声线：有感染力，适合故事和观点文', badge: '真人', categories: ['真人'],
+    provider: 'siliconflow', sfVoice: 'bella',
+    fallback: { engine: 'zh-CN-XiaoyiNeural', rate: '+6%', pitch: '+10Hz' },
+  },
+  {
+    id: 'sf_alex', name: '真人·沉稳男声', char: '真', tone: 'real', gender: 'male',
+    tags: ['真人感', '沉稳', '商务'], desc: '大模型真人声线：沉稳可靠，适合新闻和长文', badge: '真人', categories: ['真人'],
+    provider: 'siliconflow', sfVoice: 'alex',
+    fallback: { engine: 'zh-CN-YunxiNeural', rate: '-2%', pitch: '-4Hz' },
+  },
+  {
+    id: 'sf_benjamin', name: '真人·低音男声', char: '真', tone: 'real', gender: 'male',
+    tags: ['真人感', '低音', '磁性'], desc: '大模型真人声线：低沉有厚度，深夜听很舒服', badge: '真人', categories: ['真人'],
+    provider: 'siliconflow', sfVoice: 'benjamin',
+    fallback: { engine: 'zh-CN-YunyangNeural', rate: '-6%', pitch: '-10Hz', volume: '-4%' },
+  },
+  {
+    id: 'sf_charles', name: '真人·磁性男声', char: '真', tone: 'real', gender: 'male',
+    tags: ['真人感', '磁性', '电台感'], desc: '大模型真人声线：醇厚电台腔，娓娓道来', badge: '真人', categories: ['真人'],
+    provider: 'siliconflow', sfVoice: 'charles',
+    fallback: { engine: 'zh-CN-YunjianNeural', rate: '-4%', pitch: '-8Hz' },
+  },
+  {
+    id: 'sf_david', name: '真人·阳光男声', char: '真', tone: 'real', gender: 'male',
+    tags: ['真人感', '阳光', '青年感'], desc: '大模型真人声线：干净爽朗，像学长在讲故事', badge: '真人', categories: ['真人'],
+    provider: 'siliconflow', sfVoice: 'david',
+    fallback: { engine: 'zh-CN-YunxiNeural', rate: '+4%', pitch: '+2Hz' },
+  },
+];
+
+/** 是否已配置硅基流动 Key（真人音色组是否启用） */
+export function realTtsEnabled() {
+  return Boolean(CONFIG.tts.siliconflow.key);
+}
+
+/** 当前可用的全部音色：启用了真人音色则排在最前面 */
+export function allVoices() {
+  return realTtsEnabled() ? [...REAL_VOICES, ...VOICES] : VOICES;
+}
+
+/** 按 id 查当前可用的音色（未启用的真人音色查不到） */
+export function findVoice(id) {
+  return allVoices().find((v) => v.id === id) || null;
+}
 
 /** 试听统一使用的示例句（与前端预览文案保持一致） */
 export function previewText(voice) {
   return `你好呀，我是${voice.name}，接下来由我读给你听。`;
 }
 
-/** 返回给前端的音色信息（不暴露底层引擎与调参） */
+/** 返回给前端的音色信息（不暴露底层引擎、调参与上游提供方） */
 export function publicVoices() {
-  return VOICES.map(({ engine, rate, pitch, volume, ...rest }) => rest);
+  return allVoices().map(({ engine, rate, pitch, volume, provider, sfVoice, fallback, ...rest }) => rest);
 }
