@@ -1,9 +1,10 @@
 /**
  * 听文 · 音色表（服务端权威版本）
  *
- * 12 种音色 = 4 个基础中文神经语音（晓晓 / 晓伊 / 云希 / 云健 / 云扬 / 云夏）
- * + 各自的语速、音高偏移，拼出「御姐 / 萝莉 / 大叔…」这些有辨识度的人设。
+ * 19 种音色 = 8 个中文神经语音（晓晓 / 晓伊 / 云希 / 云健 / 云扬 / 云夏 / 台湾晓臻 / 晓萱）
+ * + 各自的语速、音高、音量档位，拼出「御姐 / 萝莉 / 大叔 / 晓萱…」这些有辨识度的人设。
  * 前端 web/src/lib/voices.ts 存一份同 id 的展示用副本（名称、标签、描述、配色）。
+ * 说明：Edge 免费接口拒绝情感风格参数（express-as），要更接近真人需接大模型 TTS（需 API Key，暂未接）。
  */
 export const VOICES = [
   {
@@ -99,6 +100,12 @@ export const VOICES = [
     id: 'jiqing', name: '激情讲述', char: '燃', tone: 'jiqing', gender: 'male',
     tags: ['激昂', '铿锵', '有起伏'], desc: '讲到动情处，让人起鸡皮疙瘩', badge: '新', categories: ['情感'],
     engine: 'zh-CN-YunjianNeural', rate: '+6%', pitch: '+10Hz', volume: '+14%',
+  },
+  // 晓萱：不在 Edge 朗读菜单里、但接口实测可用；盲听评测对比晓晓认为更温润有叙事感（v1.5）
+  {
+    id: 'xiaoxuan', name: '晓萱', char: '萱', tone: 'xiaoxuan', gender: 'female',
+    tags: ['温润', '亲和', '叙事感'], desc: '像在耳边轻声讲一个温暖的故事', badge: '新', categories: ['情感'],
+    engine: 'zh-CN-XiaoxuanNeural', rate: '-2%', pitch: '+0Hz',
   },
 ];
 

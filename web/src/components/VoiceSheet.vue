@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useReaderStore } from '@/stores/reader';
 import { VOICES, VOICE_TABS, filterVoices, voiceById, type VoiceTabKey } from '@/lib/voices';
@@ -104,7 +104,7 @@ function confirm() {
 
 <style scoped>
 .voice-sheet {
-  height: min(706px, 92vh);
+  height: min(768px, 92vh);
   padding-bottom: 0;
 }
 .sh-tabs {
@@ -275,3 +275,4 @@ function confirm() {
   font-size: 15.5px;
 }
 </style>
+

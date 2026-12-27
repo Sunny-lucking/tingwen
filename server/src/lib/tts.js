@@ -15,7 +15,9 @@ import { CONFIG } from '../config.js';
  * - 缓存键 = 音色 id / 底层语音 / 语速 / 音高 / 文本 的 sha1，同一句话同一种音色只合成一次。
  */
 
-const FORMAT = OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3;
+// v1.5 起用 96kbps（原 48kbps）：声音更清亮、少一点编码造成的“发闷/机械”；缓存键带 FMT_TAG 让旧缓存自然失效
+const FORMAT = OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3;
+const FMT_TAG = 'mp3-96k';
 
 const inflight = new Map();
 let active = 0;
@@ -51,7 +53,7 @@ function escapeXml(text) {
 
 export function cacheKey(voice, text) {
   return createHash('sha1')
-    .update(`${voice.id}|${voice.engine}|${voice.rate}|${voice.pitch}|${voice.volume || ''}|${text}`)
+    .update(`${FMT_TAG}|${voice.id}|${voice.engine}|${voice.rate}|${voice.pitch}|${voice.volume || ''}|${text}`)
     .digest('hex');
 }
 

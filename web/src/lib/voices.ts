@@ -25,6 +25,7 @@ export const VOICES: Voice[] = [
   { id: 'shenqing', name: '深情女声', char: '深', tone: 'shenqing', gender: 'female', tags: ['深情', '慢节奏', '有故事'], desc: '像在耳边念一封旧信', badge: null, categories: ['情感'] },
   { id: 'shennan', name: '深情男声', char: '情', tone: 'shennan', gender: 'male', tags: ['低沉', '温柔', '电台感'], desc: '像在电话那头轻声讲故事', badge: null, categories: ['情感'] },
   { id: 'jiqing', name: '激情讲述', char: '燃', tone: 'jiqing', gender: 'male', tags: ['激昂', '铿锵', '有起伏'], desc: '讲到动情处，让人起鸡皮疙瘩', badge: '新', categories: ['情感'] },
+  { id: 'xiaoxuan', name: '晓萱', char: '萱', tone: 'xiaoxuan', gender: 'female', tags: ['温润', '亲和', '叙事感'], desc: '像在耳边轻声讲一个温暖的故事', badge: '新', categories: ['情感'] },
 ];
 
 export const VOICE_MAP = new Map(VOICES.map((v) => [v.id, v]));
