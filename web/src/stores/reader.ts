@@ -131,7 +131,22 @@ export const useReaderStore = defineStore('reader', () => {
 
   function ttsUrl(index: number, vId: string): string {
     const s = sentences.value[index];
-    return api.ttsUrl(vId, s ? s.t : '');
+    return api.ttsUrl(vId, s ? s.t : '', ttsRateParam());
+  }
+
+  /** 慢速档（0.75x）交给服务端原生慢读（音色基速 × 用户慢速 合成 prosody rate），不用 playbackRate 0.75 做时间拉伸（会发闷、有顿感） */
+  function nativeSlow(): boolean {
+    return rate.value < 1;
+  }
+
+  /** 传给服务端的慢速参数：只有 1x 以下的档位才带（1x 及以上地址不变，沿用原来的缓存） */
+  function ttsRateParam(): number | undefined {
+    return nativeSlow() ? rate.value : undefined;
+  }
+
+  /** 音频元素应使用的 playbackRate：慢速档服务端已经放慢，元素按 1 倍播；其余档位仍由元素变速 */
+  function effectivePlaybackRate(): number {
+    return nativeSlow() ? 1 : rate.value;
   }
 
   // ============================== 本地持久化 ==============================
@@ -496,7 +511,7 @@ export const useReaderStore = defineStore('reader', () => {
       }
     }
     const s = sentences.value[index];
-    const base = api.ttsUrl(voiceId.value, s ? s.t : '');
+    const base = api.ttsUrl(voiceId.value, s ? s.t : '', ttsRateParam());
     return retry > 0 ? `${base}&_r=${retry}` : base;
   }
 
@@ -517,7 +532,7 @@ export const useReaderStore = defineStore('reader', () => {
     buffering.value = autoplay;
     errorPaused.value = false;
     el.src = srcFor(currentIndex.value);
-    el.playbackRate = rate.value;
+    el.playbackRate = effectivePlaybackRate();
     updateMediaSession();
     updatePositionState();
     shellCall('meta');
@@ -590,7 +605,7 @@ export const useReaderStore = defineStore('reader', () => {
       buffering.value = true;
       errorPaused.value = false;
       el.src = srcFor(idx, retryCount);
-      el.playbackRate = rate.value;
+      el.playbackRate = effectivePlaybackRate();
       el.play().catch(() => {
         if (token !== playToken) return;
         playing.value = false;
@@ -768,10 +783,10 @@ export const useReaderStore = defineStore('reader', () => {
 
   function setRate(r: number) {
     if (!isRate(r) || rate.value === r) return;
+    const wasSlow = nativeSlow();
     rate.value = r;
     settings.value.rate = r;
     saveSettings();
-    if (player) player.playbackRate = r;
     const a = current.value;
     if (a) {
       a.rate = r;
@@ -779,6 +794,18 @@ export const useReaderStore = defineStore('reader', () => {
       saveArticles();
       scheduleSyncProgress();
     }
+    if (wasSlow !== nativeSlow()) {
+      // 进入/离开「服务端原生慢读」（0.75x ⇄ 其它档）：当前句要换音频源，保留句内位置（预估比例）
+      const el = player;
+      const frac = el && isFinite(el.duration) && el.duration > 0 ? clamp(el.currentTime / el.duration, 0, 0.99) : 0;
+      clearPool();
+      if (sentences.value.length) {
+        pendingSeekFrac = frac;
+        loadCurrent(wantPlay);
+      }
+      return;
+    }
+    if (player) player.playbackRate = effectivePlaybackRate();
     if (player) tick();
   }
 
@@ -1015,7 +1042,7 @@ export const useReaderStore = defineStore('reader', () => {
       if (typeof ms.setPositionState !== 'function') return;
       const dur = totalSec.value;
       if (!(dur > 0)) return;
-      ms.setPositionState({ duration: dur, position: clamp(elapsedSec.value, 0, dur), playbackRate: rate.value });
+      ms.setPositionState({ duration: dur, position: clamp(elapsedSec.value, 0, dur), playbackRate: effectivePlaybackRate() });
     } catch {
       /* 个别浏览器在进度为 0 或 rate 异常时会抛错，忽略 */
     }

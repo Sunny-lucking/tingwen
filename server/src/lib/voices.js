@@ -174,6 +174,19 @@ export function realTtsEnabled() {
   return Boolean(CONFIG.tts.siliconflow.key);
 }
 
+/**
+ * 慢速档（用户把语速调到 1x 以下，如 0.75x）：不靠前端 playbackRate 时间拉伸（0.75 倍会发闷、有顿感），
+ * 而是把「用户慢速 × 音色基速」合并后交给 TTS 原生慢读，返回音色副本（不改原表，缓存键会带上合并后的 rate）
+ * - Edge：合并 prosody rate，如 御姐音 +0% × 0.75 → -25%；夜听治愈 -20% × 0.75 → -40%；低于 -50% 按 -50%（实测再低会被 Edge 静默钳制）
+ * - 真人音色（siliconflow）：写入 speed 字段，合成时作为 speed 传给上游
+ */
+export function withSlowRate(voice, slow) {
+  if (voice.provider === 'siliconflow') return { ...voice, speed: slow };
+  const base = parseFloat(String(voice.rate || '+0%')) / 100;
+  const pct = Math.max(-50, Math.min(0, Math.round(((1 + base) * slow - 1) * 100)));
+  return { ...voice, rate: `${pct >= 0 ? '+' : ''}${pct}%` };
+}
+
 /** 当前可用的全部音色：启用了真人音色则排在最前面 */
 export function allVoices() {
   return realTtsEnabled() ? [...REAL_VOICES, ...VOICES] : VOICES;

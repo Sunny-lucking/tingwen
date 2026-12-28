@@ -36,9 +36,9 @@ async function request<T>(path: string, opts: { method?: string; body?: unknown 
 export const api = {
   health: () => request<{ ok: boolean; db: boolean }>('/health'),
 
-  /** 一句话的语音地址（同源 GET，浏览器会按 URL 长期缓存） */
-  ttsUrl: (voice: string, text: string) =>
-    `${API_BASE}/tts?voice=${encodeURIComponent(voice)}&text=${encodeURIComponent(text)}`,
+  /** 一句话的语音地址（同源 GET，浏览器会按 URL 长期缓存）；rate 只在慢速档（<1，如 0.75）传，让服务端原生慢读 */
+  ttsUrl: (voice: string, text: string, rate?: number) =>
+    `${API_BASE}/tts?voice=${encodeURIComponent(voice)}&text=${encodeURIComponent(text)}${rate && rate < 1 ? `&rate=${rate}` : ''}`,
 
   // ---- 登录后同步（静默失败，不影响本地使用） ----
   listArticles: () => request<{ articles: Article[] }>('/articles'),

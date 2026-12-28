@@ -57,7 +57,7 @@ function escapeXml(text) {
 export function cacheKey(voice, text) {
   const base =
     voice.provider === 'siliconflow'
-      ? `sf|${CONFIG.tts.siliconflow.model}|${voice.id}|${voice.sfVoice}|${text}`
+      ? `sf|${CONFIG.tts.siliconflow.model}|${voice.id}|${voice.sfVoice}|s${voice.speed || 1}|${text}`
       : `${FMT_TAG}|${voice.id}|${voice.engine}|${voice.rate}|${voice.pitch}|${voice.volume || ''}|${text}`;
   return createHash('sha1').update(base).digest('hex');
 }
@@ -161,7 +161,7 @@ async function synthesizeSiliconFlow(voice, text) {
       input: text,
       voice: `${model}:${voice.sfVoice}`,
       response_format: 'mp3',
-      speed: 1,
+      speed: voice.speed || 1,
       gain: 0,
       stream: false,
     }),
