@@ -125,8 +125,8 @@ npm run dev                     # server: 8793 + web: 5176
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/health` | 健康检查：`{ ok, db, ttsCache, authVerifyUrl }` |
-| GET | `/voices` | 音色列表（公开字段） |
-| GET | `/tts?voice=&text=` | 合成一句话，返回 `audio/mpeg`（`text` ≤ 200 字） |
+| GET | `/voices` | 音色列表（公开字段）+ `real`（是否启用真人音色组） |
+| GET | `/tts?voice=&text=[&rate=]` | 合成一句话，返回 `audio/mpeg`（`text` ≤ 200 字）；`rate` 仅慢速档（0.5 ≤ rate < 1，如 0.75）生效，服务端原生慢读（v1.9） |
 | GET | `/articles` | 登录用户的文章（需登录） |
 | PUT | `/articles/:id` | 新建 / 更新文章（幂等，本地 id 为主键） |
 | PATCH | `/articles/:id/progress` | 只更新断点 / 音色 / 语速（播放中节流调用） |
