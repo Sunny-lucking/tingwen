@@ -127,142 +127,169 @@ function agoText(ts: number): string {
   const d = Math.floor(h / 24);
   return d < 30 ? `${d} 天前` : `${Math.floor(d / 30)} 个月前`;
 }
+
+/** 书本目录序号：01、02… */
+function chapterNo(i: number): string {
+  return String(i + 1).padStart(2, '0');
+}
+
+/** 书本页脚：共几篇 · 大约能听多久 */
+const bookMeta = computed(() => {
+  if (!reader.recent.length) return '还是空白的一本';
+  const total = reader.recent.reduce((sum, a) => sum + estSeconds(a.charCount, a.rate || 1), 0);
+  const dur = total >= 3600 ? `${Math.floor(total / 3600)} 小时 ${Math.round((total % 3600) / 60)} 分` : fmtDurText(total);
+  return `${reader.recent.length} 篇 · 约 ${dur}`;
+});
 </script>
 
 <template>
   <main class="home">
     <div class="home-in">
-      <section class="hero fade-up">
-        <h1>把文章粘进来，<br />让耳朵<span class="hl">替你读</span>。</h1>
-        <p>公众号、网页、备忘录里的文字，复制就能听</p>
-      </section>
+      <!-- 第 1 页：文章列表，做成一本摊开的朗读本（目录页）；点开任意一篇翻到第 2 页朗读页 -->
+      <article class="book">
+        <span class="book-spine" aria-hidden="true"></span>
 
-      <section class="paste fade-up">
-        <div class="paste-ic"><svg class="ic"><use href="#i-paste" /></svg></div>
-        <div class="paste-t">在这里粘贴文章内容</div>
-        <div class="paste-s">自动去掉广告、排版和乱码，只留正文</div>
-        <button class="btn-pri paste-btn" type="button" @click="pasteFromClipboard">
-          <svg class="ic"><use href="#i-paste" /></svg>从剪贴板粘贴
-        </button>
-        <div class="paste-or">
-          <span>或</span>
-          <button class="link-btn" type="button" @click="pasteOpen = true">手动粘贴</button>
-          <i>·</i>
-          <button class="link-btn" type="button" @click="useSample">
-            试试示例文章<svg class="ic"><use href="#i-chev-r" /></svg>
+        <header class="hero fade-up">
+          <div class="bk-kicker">听文 · 第 1 页 · 目录</div>
+          <h1>我的朗读本</h1>
+          <p>把文章粘进来，让耳朵替你读；点开一篇，翻到第 2 页就是朗读页</p>
+        </header>
+
+        <div class="feats fade-up">
+          <span><svg class="ic"><use href="#i-volume" /></svg>{{ voiceCount }} 种音色</span>
+          <span><svg class="ic"><use href="#i-clock" /></svg>定时关闭</span>
+          <span><svg class="ic"><use href="#i-spark" /></svg>断点续听</span>
+        </div>
+
+        <section class="paste fade-up">
+          <div class="paste-ic"><svg class="ic"><use href="#i-paste" /></svg></div>
+          <div class="paste-t">夹一页新文章进来</div>
+          <div class="paste-s">自动去掉广告、排版和乱码，只留正文</div>
+          <button class="btn-pri paste-btn" type="button" @click="pasteFromClipboard">
+            <svg class="ic"><use href="#i-paste" /></svg>从剪贴板粘贴
           </button>
-        </div>
-        <p v-if="pasteHint" class="paste-hint">{{ pasteHint }}</p>
-      </section>
-
-      <div class="feats fade-up">
-        <span><svg class="ic"><use href="#i-volume" /></svg>{{ voiceCount }} 种音色</span>
-        <span><svg class="ic"><use href="#i-clock" /></svg>定时关闭</span>
-        <span><svg class="ic"><use href="#i-spark" /></svg>断点续听</span>
-      </div>
-
-      <section id="recent" class="recent">
-        <div class="rec-head">
-          <b>我的文章</b>
-          <div class="rec-tabs" role="tablist" aria-label="文章筛选">
-            <button type="button" role="tab" :aria-selected="tab === 'all'" :class="{ on: tab === 'all' }" @click="tab = 'all'">
-              全部<i>{{ recent.length }}</i>
-            </button>
-            <button type="button" role="tab" :aria-selected="tab === 'saved'" :class="{ on: tab === 'saved' }" @click="tab = 'saved'">
-              已保存<i>{{ savedCount }}</i>
+          <div class="paste-or">
+            <span>或</span>
+            <button class="link-btn" type="button" @click="pasteOpen = true">手动粘贴</button>
+            <i>·</i>
+            <button class="link-btn" type="button" @click="useSample">
+              试试示例文章<svg class="ic"><use href="#i-chev-r" /></svg>
             </button>
           </div>
-        </div>
+          <p v-if="pasteHint" class="paste-hint">{{ pasteHint }}</p>
+        </section>
 
-        <div v-if="list.length" class="rec-list">
-          <div
-            v-for="(it, i) in list"
-            :key="it.a.id"
-            class="rec"
-            role="button"
-            tabindex="0"
-            @click="openRecent(it.a)"
-            @keydown.enter="openRecent(it.a)"
-          >
-            <span class="rec-cover" :class="'c' + (i % 4)"><svg class="ic"><use href="#i-doc" /></svg></span>
-            <span class="rec-main">
-              <span class="rec-t">
-                <svg v-if="it.a.saved" class="rec-mark" aria-hidden="true"><use href="#i-bookmark-fill" /></svg>
-                <span class="rec-t-text">{{ it.a.title }}</span>
-              </span>
-              <span class="rec-m">
-                <i class="rec-voice" :class="'v-' + it.voiceTone">{{ it.voiceName }}</i>
-                <span class="num">{{ it.timeText }}</span>
-              </span>
-              <span class="rec-bar"><i :style="{ width: Math.round(it.pct * 100) + '%' }"></i></span>
-            </span>
-            <button
-              v-if="tab === 'saved'"
-              class="rec-remove"
-              type="button"
-              :aria-label="`移除已保存的《${it.a.title}》`"
-              @click="removeSaved(it, $event)"
+        <section id="recent" class="recent book-chapter">
+          <div class="rec-head">
+            <b>我的文章</b>
+            <div class="rec-tabs" role="tablist" aria-label="文章筛选">
+              <button type="button" role="tab" :aria-selected="tab === 'all'" :class="{ on: tab === 'all' }" @click="tab = 'all'">
+                全部<i>{{ recent.length }}</i>
+              </button>
+              <button type="button" role="tab" :aria-selected="tab === 'saved'" :class="{ on: tab === 'saved' }" @click="tab = 'saved'">
+                已保存<i>{{ savedCount }}</i>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="list.length" class="rec-list">
+            <div
+              v-for="(it, i) in list"
+              :key="it.a.id"
+              class="rec"
+              role="button"
+              tabindex="0"
+              @click="openRecent(it.a)"
+              @keydown.enter="openRecent(it.a)"
             >
-              移除
-            </button>
-            <button class="rec-play" type="button" :aria-label="`收听《${it.a.title}》`" @click.stop="openRecent(it.a)">
-              <svg class="ic"><use href="#i-play" /></svg>
-            </button>
-          </div>
-        </div>
-
-        <div v-else class="rec-empty">
-          <template v-if="tab === 'saved'">
-            <p>还没有保存的文章</p>
-            <span>在朗读设置或播放页点「保存文章」，保存后会公开到下方「大家都在听」，想听的时候随时回来找它</span>
-          </template>
-          <template v-else>
-            <p>还没有听过文章</p>
-            <span>把上面那段文字粘进来，片刻之后就能听到第一个声音</span>
-          </template>
-        </div>
-      </section>
-
-      <!-- 首页公开文章（v1.12）：所有人保存的文章都在这里，所有人（含未登录）可见可听 -->
-      <section id="public" class="recent pub">
-        <div class="rec-head">
-          <b>大家都在听</b>
-          <span class="pub-sub">保存的文章会出现在这里，所有人可见</span>
-        </div>
-
-        <div v-if="reader.publicList.length" class="rec-list">
-          <div
-            v-for="(p, i) in reader.publicList"
-            :key="p.id"
-            class="rec pub-rec"
-            role="button"
-            tabindex="0"
-            @click="openPublic(p)"
-            @keydown.enter="openPublic(p)"
-          >
-            <span class="rec-cover" :class="'pub-c' + (i % 4)"><svg class="ic"><use href="#i-doc" /></svg></span>
-            <span class="rec-main">
-              <span class="rec-t">
-                <span class="rec-t-text">{{ p.title }}</span>
+              <span class="rec-no num">{{ chapterNo(i) }}</span>
+              <span class="rec-main">
+                <span class="rec-t">
+                  <svg v-if="it.a.saved" class="rec-mark" aria-hidden="true"><use href="#i-bookmark-fill" /></svg>
+                  <span class="rec-t-text">{{ it.a.title }}</span>
+                  <span class="rec-leader" aria-hidden="true"></span>
+                  <span class="rec-dur num">{{ it.timeText }}</span>
+                </span>
+                <span class="rec-m">
+                  <i class="rec-voice" :class="'v-' + it.voiceTone">{{ it.voiceName }}</i>
+                </span>
+                <span class="rec-bar"><i :style="{ width: Math.round(it.pct * 100) + '%' }"></i></span>
               </span>
-              <span class="rec-m">
-                <span class="pub-author">{{ p.authorName || '读者' }}</span>
-                <i class="rec-voice" :class="'v-' + voiceById(p.voiceId).tone">{{ voiceById(p.voiceId).name }}</i>
-                <span class="num">{{ fmtCount(p.charCount) }} 字 · 约 {{ fmtDurText(estSeconds(p.charCount, p.rate)) }}</span>
-                <span class="pub-ago">{{ agoText(p.publishedAt) }}</span>
-              </span>
-            </span>
-            <button class="rec-play" type="button" :aria-label="`收听《${p.title}》`" @click.stop="openPublic(p)">
-              <svg class="ic"><use href="#i-play" /></svg>
-            </button>
+              <button
+                v-if="tab === 'saved'"
+                class="rec-remove"
+                type="button"
+                :aria-label="`移除已保存的《${it.a.title}》`"
+                @click="removeSaved(it, $event)"
+              >
+                移除
+              </button>
+              <button class="rec-play" type="button" :aria-label="`收听《${it.a.title}》`" @click.stop="openRecent(it.a)">
+                <svg class="ic"><use href="#i-play" /></svg>
+              </button>
+            </div>
           </div>
-        </div>
 
-        <div v-else class="rec-empty">
-          <p>还没有人公开文章</p>
-          <span>在朗读设置或播放页点「保存文章」，它就会出现在这里，所有人都能听</span>
-        </div>
-      </section>
+          <div v-else class="rec-empty">
+            <template v-if="tab === 'saved'">
+              <p>还没有保存的文章</p>
+              <span>在朗读设置或播放页点「保存文章」，保存后会公开到下方「大家都在听」，想听的时候随时回来找它</span>
+            </template>
+            <template v-else>
+              <p>这一页还是空白的</p>
+              <span>把上面那段文字粘进来，片刻之后就能听到第一个声音</span>
+            </template>
+          </div>
+        </section>
+
+        <!-- 公开文章（v1.12）：所有人保存的文章都在这里，所有人（含未登录）可见可听 -->
+        <section id="public" class="recent pub book-chapter">
+          <div class="rec-head">
+            <b>大家都在听</b>
+            <span class="pub-sub">所有人的书页 · 所有人可见</span>
+          </div>
+
+          <div v-if="reader.publicList.length" class="rec-list">
+            <div
+              v-for="(p, i) in reader.publicList"
+              :key="p.id"
+              class="rec pub-rec"
+              role="button"
+              tabindex="0"
+              @click="openPublic(p)"
+              @keydown.enter="openPublic(p)"
+            >
+              <span class="rec-no num">{{ chapterNo(i) }}</span>
+              <span class="rec-main">
+                <span class="rec-t">
+                  <span class="rec-t-text">{{ p.title }}</span>
+                  <span class="rec-leader" aria-hidden="true"></span>
+                  <span class="rec-dur num">{{ fmtCount(p.charCount) }} 字</span>
+                </span>
+                <span class="rec-m">
+                  <span class="pub-author">{{ p.authorName || '读者' }}</span>
+                  <i class="rec-voice" :class="'v-' + voiceById(p.voiceId).tone">{{ voiceById(p.voiceId).name }}</i>
+                  <span class="num">约 {{ fmtDurText(estSeconds(p.charCount, p.rate)) }}</span>
+                  <span class="pub-ago">{{ agoText(p.publishedAt) }}</span>
+                </span>
+              </span>
+              <button class="rec-play" type="button" :aria-label="`收听《${p.title}》`" @click.stop="openPublic(p)">
+                <svg class="ic"><use href="#i-play" /></svg>
+              </button>
+            </div>
+          </div>
+
+          <div v-else class="rec-empty">
+            <p>还没有人公开文章</p>
+            <span>在朗读设置或播放页点「保存文章」，它就会出现在这里，所有人都能听</span>
+          </div>
+        </section>
+
+        <footer class="book-foot">
+          <span class="bk-kicker">— {{ bookMeta }} —</span>
+          <span class="book-foot-hint">点开任意一篇，翻到第 2 页朗读</span>
+        </footer>
+      </article>
     </div>
 
     <PasteSheet v-if="pasteOpen" @close="pasteOpen = false" @confirm="handleText" />
@@ -270,172 +297,201 @@ function agoText(ts: number): string {
 </template>
 
 <style scoped>
+/* 首页 = 第 1 页「朗读本」目录：米色纸页 + 书脊 + 衬线标题 + 虚线引导的目录行 */
 .home {
-  padding: 4px 0 48px;
+  --paper: #fffdf8;
+  --paper-desk: #f6f1e6;
+  --paper-line: #eadfcb;
+  --paper-ink: #33291d;
+  --paper-ink-2: #6f614c;
+  --paper-ink-3: #9a8a70;
+  --serif: 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', 'STSong', 'SimSun', serif;
+  padding: 12px 0 48px;
+  background: var(--paper-desk);
 }
 .home-in {
   max-width: 560px;
   margin: 0 auto;
-  padding: 0 18px;
+  padding: 0 16px;
 }
+
+/* ---------- 摊开的书页 ---------- */
+.book {
+  position: relative;
+  background: var(--paper);
+  border: 1px solid var(--paper-line);
+  border-radius: 18px 22px 22px 18px;
+  padding: 22px 16px 16px 28px;
+  box-shadow: 0 1px 0 #efe6d6, 0 2px 0 #f3ecde, 0 16px 34px rgba(96, 74, 42, 0.14);
+}
+.book::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 22px;
+  border-radius: 18px 0 0 18px;
+  background: linear-gradient(90deg, rgba(120, 90, 50, 0.13), rgba(120, 90, 50, 0));
+  pointer-events: none;
+}
+.book-spine {
+  position: absolute;
+  left: 11px;
+  top: 14px;
+  bottom: 14px;
+  width: 0;
+  border-left: 1.5px dashed #d9cbb2;
+  opacity: 0.9;
+  pointer-events: none;
+}
+
 .hero {
-  padding-top: 12px;
+  padding-top: 2px;
+}
+.bk-kicker {
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  color: var(--paper-ink-3);
+  font-weight: 600;
 }
 .hero h1 {
-  font-size: 25px;
-  line-height: 1.45;
+  margin-top: 6px;
+  font-family: var(--serif);
+  font-size: 27px;
+  line-height: 1.3;
   font-weight: 800;
-  letter-spacing: -0.01em;
-}
-.hero .hl {
-  color: var(--brand);
-  background: linear-gradient(transparent 70%, var(--brand-soft-2) 0);
-  border-radius: 2px;
+  letter-spacing: 0.02em;
+  color: var(--paper-ink);
 }
 .hero p {
-  margin-top: 5px;
+  margin-top: 6px;
   font-size: 12.5px;
-  color: var(--ink-3);
+  line-height: 1.7;
+  color: var(--paper-ink-3);
 }
 
-.paste {
-  margin-top: 16px;
-  border-radius: 24px;
-  padding: 20px 18px 15px;
-  text-align: center;
-  background: linear-gradient(180deg, #fff6f8, #fff);
-  border: 1.5px dashed #ffb3c0;
-  position: relative;
-  overflow: hidden;
-}
-.paste::before {
-  content: '';
-  position: absolute;
-  right: -34px;
-  top: -34px;
-  width: 120px;
-  height: 120px;
-  border-radius: 50%;
-  background: var(--brand-soft);
-  opacity: 0.8;
-}
-.paste::after {
-  content: '';
-  position: absolute;
-  left: -26px;
-  bottom: -30px;
-  width: 80px;
-  height: 80px;
-  border-radius: 50%;
-  background: var(--brand-soft);
-  opacity: 0.55;
-}
-.paste > * {
-  position: relative;
-  z-index: 1;
-}
-.paste-ic {
-  width: 50px;
-  height: 50px;
-  margin: 0 auto 8px;
-  border-radius: 17px;
-  background: #fff;
-  color: var(--brand);
-  display: grid;
-  place-items: center;
-  box-shadow: 0 8px 18px rgba(255, 43, 78, 0.16), inset 0 0 0 1px var(--brand-soft-2);
-}
-.paste-ic .ic {
-  width: 25px;
-  height: 25px;
-}
-.paste-t {
-  font-size: 16.5px;
-  font-weight: 700;
-}
-.paste-s {
-  font-size: 12px;
-  color: var(--ink-3);
-  margin-top: 2px;
-}
-.paste-btn {
-  margin-top: 13px;
-  height: 48px;
-  width: 100%;
-  font-size: 15.5px;
-}
-.paste-or {
-  margin-top: 10px;
-  font-size: 12.5px;
-  color: var(--ink-3);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-.paste-or i {
-  font-style: normal;
-  color: var(--line-2);
-}
-.link-btn {
-  color: var(--brand-dark);
-  font-weight: 600;
-  font-size: 12.5px;
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-}
-.link-btn:hover {
-  text-decoration: underline;
-}
-.link-btn .ic {
-  width: 13px;
-  height: 13px;
-}
-.paste-hint {
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--brand-dark);
-  font-weight: 600;
-}
-
+/* 卖点小印签 */
 .feats {
   display: flex;
-  justify-content: center;
-  gap: 7px;
-  margin-top: 14px;
   flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
 }
 .feats span {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 28px;
-  padding: 0 10px;
+  height: 26px;
+  padding: 0 9px;
   border-radius: 999px;
-  background: var(--bg-3);
-  font-size: 11.5px;
-  color: var(--ink-2);
+  background: #f4ecdd;
+  font-size: 11px;
+  color: var(--paper-ink-2);
   font-weight: 500;
 }
 .feats .ic {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   color: var(--brand);
 }
 
+/* 夹页：把新文章夹进本子 */
+.paste {
+  margin-top: 14px;
+  padding: 12px 12px 11px;
+  border-radius: 14px;
+  border: 1.5px dashed #f0b6bd;
+  background: #fff8f5;
+  display: grid;
+  grid-template-columns: 38px 1fr;
+  column-gap: 10px;
+  row-gap: 1px;
+  align-items: center;
+  text-align: left;
+}
+.paste-ic {
+  grid-row: 1 / span 2;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  display: grid;
+  place-items: center;
+}
+.paste-ic .ic {
+  width: 18px;
+  height: 18px;
+}
+.paste-t {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--paper-ink);
+}
+.paste-s {
+  font-size: 11px;
+  color: var(--paper-ink-3);
+}
+.paste-btn {
+  grid-column: 1 / -1;
+  margin-top: 9px;
+  height: 40px;
+  border-radius: 12px;
+  font-size: 13.5px;
+}
+.paste-or {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--paper-ink-3);
+}
+.paste-or .link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--brand-dark);
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.paste-or .link-btn .ic {
+  width: 12px;
+  height: 12px;
+}
+.paste-or i {
+  font-style: normal;
+  color: #d5c7ae;
+}
+.paste-hint {
+  grid-column: 1 / -1;
+  margin: 7px 2px 0;
+  font-size: 11.5px;
+  color: #c0392b;
+  text-align: center;
+}
+
+/* ---------- 目录章节 ---------- */
+.book-chapter {
+  margin-top: 16px;
+}
 .rec-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-top: 22px;
   padding: 0 2px 8px;
+  border-bottom: 1px solid var(--paper-line);
 }
 .rec-head b {
-  font-size: 15px;
+  font-family: var(--serif);
+  font-size: 16px;
   font-weight: 700;
+  color: var(--paper-ink);
+  letter-spacing: 0.04em;
   flex: none;
 }
 .rec-tabs {
@@ -443,7 +499,7 @@ function agoText(ts: number): string {
   gap: 2px;
   padding: 3px;
   border-radius: 999px;
-  background: var(--bg-3);
+  background: #f1e8d8;
 }
 .rec-tabs button {
   display: inline-flex;
@@ -454,7 +510,7 @@ function agoText(ts: number): string {
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--ink-3);
+  color: var(--paper-ink-3);
   white-space: nowrap;
   transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -465,67 +521,52 @@ function agoText(ts: number): string {
   font-variant-numeric: tabular-nums;
 }
 .rec-tabs button.on {
-  background: #fff;
-  color: var(--ink);
-  box-shadow: 0 2px 6px rgba(20, 20, 30, 0.1);
+  background: var(--paper);
+  color: var(--paper-ink);
+  box-shadow: 0 1px 4px rgba(90, 70, 40, 0.18);
 }
 .rec-tabs button.on i {
   color: var(--brand-dark);
   opacity: 1;
 }
+
+/* 目录行：序号 + 衬线标题 + 虚线引导 + 时长（像书页目录） */
 .rec-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 .rec {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 10px;
-  border-radius: 16px;
-  background: #fff;
-  border: 1px solid var(--line);
-  box-shadow: var(--sh1);
-  text-align: left;
+  gap: 10px;
   width: 100%;
+  padding: 12px 4px 10px;
+  border: none;
+  border-bottom: 1px dashed #e7dcc8;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+  transition: background 0.15s ease;
+}
+.rec:last-child {
+  border-bottom: none;
 }
 .rec:hover {
-  border-color: var(--brand-soft-2);
-  box-shadow: var(--sh2);
+  background: rgba(255, 240, 235, 0.55);
 }
 .rec:active {
-  transform: scale(0.99);
+  background: rgba(255, 230, 225, 0.65);
 }
-.rec-cover {
-  width: 50px;
-  height: 50px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
+.rec-no {
   flex: none;
-}
-.c0 {
-  background: var(--brand-soft);
-  color: var(--brand);
-}
-.c1 {
-  background: #fff3e2;
-  color: #e08a1e;
-}
-.c2 {
-  background: #e9f6ef;
-  color: #109a62;
-}
-.c3 {
-  background: #eaf0ff;
-  color: #3a6fd8;
-}
-.rec-cover .ic {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #b5a184;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
 }
 .rec-main {
   flex: 1;
@@ -535,30 +576,54 @@ function agoText(ts: number): string {
 .rec-t {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 14px;
-  font-weight: 600;
+  gap: 6px;
   min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
 }
 .rec-mark {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   color: var(--brand);
   flex: none;
+  transform: translateY(1px);
 }
 .rec-t-text {
   min-width: 0;
+  max-width: 82%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-family: var(--serif);
+  font-weight: 700;
+  color: var(--paper-ink);
+  transition: color 0.15s ease;
+}
+.rec:hover .rec-t-text {
+  color: var(--brand-dark);
+}
+.rec-leader {
+  flex: 1 1 10px;
+  min-width: 10px;
+  height: 0;
+  align-self: center;
+  border-bottom: 1.6px dotted #cbb999;
+}
+.rec-dur {
+  flex: none;
+  font-size: 11px;
+  color: var(--paper-ink-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .rec-m {
   display: flex;
   align-items: center;
   gap: 6px;
+  margin-top: 3px;
   font-size: 11px;
-  color: var(--ink-3);
-  margin-top: 2px;
+  color: var(--paper-ink-3);
+  min-width: 0;
   font-variant-numeric: tabular-nums;
 }
 .rec-voice {
@@ -570,12 +635,13 @@ function agoText(ts: number): string {
   font-size: 10.5px;
   font-weight: 600;
   font-style: normal;
+  flex: none;
 }
 .rec-bar {
   display: block;
-  height: 4px;
+  height: 3px;
   border-radius: 2px;
-  background: var(--bg-3);
+  background: #efe5d3;
   margin-top: 6px;
   overflow: hidden;
 }
@@ -583,17 +649,17 @@ function agoText(ts: number): string {
   display: block;
   height: 100%;
   border-radius: 2px;
-  background: linear-gradient(90deg, #ff6b83, var(--brand));
+  background: linear-gradient(90deg, #ff8d7a, var(--brand));
   transition: width 0.4s ease;
 }
 .rec-remove {
   flex: none;
-  height: 28px;
-  padding: 0 10px;
+  height: 26px;
+  padding: 0 9px;
   border-radius: 999px;
-  background: var(--bg-3);
-  color: var(--ink-3);
-  font-size: 11.5px;
+  background: #f3ebdc;
+  color: var(--paper-ink-2);
+  font-size: 11px;
   font-weight: 600;
   transition: background 0.15s ease, color 0.15s ease;
 }
@@ -602,67 +668,70 @@ function agoText(ts: number): string {
   color: var(--brand-dark);
 }
 .rec-play {
-  width: 34px;
-  height: 34px;
+  flex: none;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   background: var(--brand-soft);
   color: var(--brand);
   display: grid;
   place-items: center;
-  flex: none;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.rec:hover .rec-play {
+  background: var(--brand);
+  color: #fff;
 }
 .rec-play .ic {
-  width: 15px;
-  height: 15px;
+  width: 13px;
+  height: 13px;
   margin-left: 1px;
 }
 .rec-empty {
-  border: 1px dashed var(--line-2);
-  border-radius: 18px;
-  padding: 26px 18px;
+  border: 1px dashed #e2d5bd;
+  border-radius: 14px;
+  padding: 22px 16px;
+  margin-top: 10px;
   text-align: center;
+  background: rgba(255, 255, 255, 0.55);
 }
 .rec-empty p {
-  font-size: 14px;
+  font-family: var(--serif);
+  font-size: 14.5px;
   font-weight: 600;
-  color: var(--ink-2);
+  color: var(--paper-ink-2);
 }
 .rec-empty span {
   display: block;
   margin-top: 4px;
   font-size: 12px;
-  color: var(--ink-3);
+  color: var(--paper-ink-3);
+  line-height: 1.7;
 }
 
-/* 「大家都在听」公开文章区（v1.12） */
-.pub {
-  padding-bottom: 8px;
-}
+/* 「大家都在听」章节 */
 .pub-sub {
-  font-size: 11.5px;
-  color: var(--ink-3);
+  font-size: 11px;
+  color: var(--paper-ink-3);
   text-align: right;
   line-height: 1.4;
 }
-.pub .rec-head {
-  margin-top: 26px;
-}
 .pub-author {
   font-weight: 600;
-  color: var(--ink-2);
+  color: var(--paper-ink-2);
   max-width: 96px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: none;
 }
 .pub-ago {
   margin-left: auto;
   flex: none;
-  color: var(--muted);
+  color: #b3a58d;
 }
 .pub .rec-m {
   gap: 5px;
-  min-width: 0;
   white-space: nowrap;
 }
 .pub .rec-m .num {
@@ -670,21 +739,32 @@ function agoText(ts: number): string {
   text-overflow: ellipsis;
   min-width: 0;
 }
-/* 公开卡片封面：不抢「我的文章」的配色，用淡色描边款 */
-.pub-c0 { background: #f3f1ff; color: #6b5bd2; }
-.pub-c1 { background: #eef7f2; color: #2e8f69; }
-.pub-c2 { background: #fff4ec; color: #d07a2c; }
-.pub-c3 { background: #eef3ff; color: #4a72c9; }
+
+/* 书页脚注 */
+.book-foot {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--paper-line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.book-foot-hint {
+  font-size: 11px;
+  color: #a3927a;
+  letter-spacing: 0.02em;
+}
 
 @media (min-width: 900px) {
   .home {
     padding-top: 18px;
   }
   .home-in {
-    max-width: 620px;
+    max-width: 640px;
   }
   .hero h1 {
-    font-size: 30px;
+    font-size: 31px;
   }
 }
 </style>

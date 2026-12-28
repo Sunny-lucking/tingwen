@@ -364,6 +364,40 @@ img { max-width: 100%; display: block; }
 .page-enter-from { opacity: 0; transform: translateY(6px); }
 .page-leave-to { opacity: 0; transform: translateY(-4px); }
 
+/* 翻页转场（v1.15）：首页（第 1 页 · 目录）→ 朗读页（第 2 页）像翻书一样 */
+.turn-next-enter-active,
+.turn-prev-enter-active {
+  transition: transform 0.34s cubic-bezier(0.22, 0.8, 0.3, 1), opacity 0.28s ease;
+}
+.turn-next-leave-active,
+.turn-prev-leave-active {
+  transition: transform 0.24s ease-in, opacity 0.2s ease;
+}
+.turn-next-enter-active,
+.turn-next-leave-active {
+  transform-origin: left center;
+}
+.turn-prev-enter-active,
+.turn-prev-leave-active {
+  transform-origin: right center;
+}
+.turn-next-enter-from {
+  opacity: 0;
+  transform: perspective(1200px) translateX(46px) rotateY(-14deg);
+}
+.turn-next-leave-to {
+  opacity: 0;
+  transform: perspective(1200px) translateX(-30px) rotateY(10deg);
+}
+.turn-prev-enter-from {
+  opacity: 0;
+  transform: perspective(1200px) translateX(-46px) rotateY(14deg);
+}
+.turn-prev-leave-to {
+  opacity: 0;
+  transform: perspective(1200px) translateX(30px) rotateY(-10deg);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;

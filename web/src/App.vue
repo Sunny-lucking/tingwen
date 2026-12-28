@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { AppHeader, LoginSheet, useAuthStore, type HeaderBrand } from '@peigexing/auth-kit/vue';
 import ToastStack from '@/components/ToastStack.vue';
@@ -11,6 +11,20 @@ const route = useRoute();
 const auth = useAuthStore();
 const reader = useReaderStore();
 const bare = computed(() => !!route.meta.bare);
+
+// 翻页转场（v1.15）：首页（第 1 页 · 目录）→ 朗读页（第 2 页）像翻书一样向右翻过去，返回时反向翻回
+const ROUTE_DEPTH: Record<string, number> = { home: 0, setup: 1, player: 2 };
+const turnName = ref<'page' | 'turn-next' | 'turn-prev'>('page');
+watch(
+  () => route.name,
+  (to, from) => {
+    const a = ROUTE_DEPTH[String(from ?? '')] ?? 0;
+    const b = ROUTE_DEPTH[String(to ?? '')] ?? 0;
+    if (to === 'player' && b > a) turnName.value = 'turn-next';
+    else if (from === 'player' && to === 'home') turnName.value = 'turn-prev';
+    else turnName.value = 'page';
+  },
+);
 
 // 共享头部（@peigexing/auth-kit/vue 的 AppHeader，与「小账本」同款，左上角培歌行标识参考「黄金矿工」）：
 // 左品牌（听 + 培歌行 / 听文 · READ ALOUD，点击回主站）+ 右「最近 N 篇」+ 任意门 + 登录 / 头像
@@ -50,7 +64,7 @@ watch(
   </AppHeader>
 
   <router-view v-slot="{ Component, route: r }">
-    <transition name="page" mode="out-in">
+    <transition :name="turnName" mode="out-in">
       <component :is="Component" :key="r.name" />
     </transition>
   </router-view>
