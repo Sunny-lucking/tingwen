@@ -5,7 +5,7 @@ import { api } from '@/api/client';
 import { toast } from './toast';
 import { previewText, voiceById } from '@/lib/voices';
 import { SEC_PER_CHAR, clamp, genId, parseArticle, sentencesOfParagraphs } from '@/lib/text';
-import type { Article, Draft, Sentence, TimerPreset } from '@/types';
+import type { Article, Draft, PublicArticle, Sentence, TimerPreset } from '@/types';
 
 export const RATE_OPTIONS = [0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -95,6 +95,11 @@ export const useReaderStore = defineStore('reader', () => {
   const timerActive = computed(() => timerMode.value !== 'off');
   const recent = computed<Article[]>(() => [...articles.value].sort((a, b) => b.updatedAt - a.updatedAt));
 
+  // ============================== 首页「大家都在听」（v1.12：保存即公开） ==============================
+  const publicList = ref<PublicArticle[]>([]);
+  const publicLoading = ref(false);
+  const publicLoaded = ref(false);
+
   // ============================== 引擎内部变量（非响应式） ==============================
   /**
    * 锁屏 / 切后台继续播放的关键：
@@ -179,9 +184,77 @@ export const useReaderStore = defineStore('reader', () => {
     if (!loggedIn()) return;
     try {
       await api.putArticle(a);
+      // 保存 / 取消保存 / 改标题都会影响公开列表：首页已经加载过就顺手刷新
+      if (publicLoaded.value) void loadPublicArticles();
     } catch {
       /* 同步失败不影响本地 */
     }
+  }
+
+  /** 拉取首页「大家都在听」列表（公开文章摘要；失败静默，保留上一次结果） */
+  async function loadPublicArticles() {
+    if (publicLoading.value) return;
+    publicLoading.value = true;
+    try {
+      const { articles } = await api.listPublicArticles();
+      if (Array.isArray(articles)) {
+        publicList.value = articles.filter((p) => p && typeof p.id === 'string' && typeof p.title === 'string');
+        publicLoaded.value = true;
+      }
+    } catch {
+      /* 静默失败 */
+    } finally {
+      publicLoading.value = false;
+    }
+  }
+
+  /**
+   * 点开一篇公开文章：取详情 → 在本机文章库建一份副本（id 加 pub_ 前缀，不覆盖自己的文章）并从断点播放
+   * 副本 publicCopy=true：收藏它时不会再公开一次（PUT 带 isPublic:false），避免首页出现重复条目
+   */
+  async function openPublicArticle(id: string): Promise<Article | null> {
+    let full: Article | null = null;
+    try {
+      const r = await api.getPublicArticle(id);
+      full = r && isArticle(r.article) ? r.article : null;
+    } catch {
+      full = null;
+    }
+    if (!full) {
+      void loadPublicArticles();
+      return null;
+    }
+    const localId = `pub_${full.id}`;
+    let a = articles.value.find((x) => x.id === localId);
+    if (!a) {
+      a = {
+        id: localId,
+        title: full.title,
+        source: full.source || '大家分享',
+        paragraphs: full.paragraphs,
+        charCount: full.charCount || full.paragraphs.join('').length,
+        voiceId: voiceById(full.voiceId).id,
+        rate: isRate(full.rate) ? full.rate : 1,
+        progress: 0,
+        saved: false,
+        isPublic: false,
+        publicCopy: true,
+        authorName: full.authorName || '',
+        publishedAt: full.publishedAt || 0,
+        createdAt: full.createdAt || Date.now(),
+        updatedAt: full.updatedAt || Date.now(),
+      };
+    } else {
+      // 之前打开过：同步最新的标题 / 正文 / 作者
+      a.title = full.title;
+      a.paragraphs = full.paragraphs;
+      a.charCount = full.charCount || a.charCount;
+      a.authorName = full.authorName || a.authorName;
+      a.updatedAt = full.updatedAt || a.updatedAt;
+    }
+    upsertArticle(a);
+    const opened = openFromList(a.id);
+    return opened;
   }
 
   function scheduleSyncProgress() {
@@ -273,6 +346,31 @@ export const useReaderStore = defineStore('reader', () => {
    * 把当前草稿保存进文章库（不进入播放页）；重复点只会更新同一篇
    * 保存后的文章会出现在首页「已保存」，随时点开即可朗读
    */
+  /** 当前登录用户昵称（公开文章的本地展示用；服务端写入时以验票用户名为准） */
+  function myName(): string {
+    try {
+      return String(useAuthStore().user?.name || '').trim().slice(0, 60) || '读者';
+    } catch {
+      return '读者';
+    }
+  }
+
+  /**
+   * v1.12 保存即公开：把文章标记为 saved + isPublic（未公开过则写入 publishedAt）；别人公开文章的副本（publicCopy）不二次公开
+   */
+  function markSaved(a: Article, on: boolean) {
+    a.saved = on;
+    if (on) {
+      if (!a.publicCopy) {
+        a.isPublic = true;
+        if (!a.publishedAt) a.publishedAt = Date.now();
+        a.authorName = myName();
+      }
+    } else {
+      a.isPublic = false;
+    }
+  }
+
   function saveDraft(): Article | null {
     const d = draft.value;
     if (!d) return null;
@@ -287,7 +385,6 @@ export const useReaderStore = defineStore('reader', () => {
           charCount: d.charCount,
           voiceId: voiceId.value,
           rate: rate.value,
-          saved: true,
           updatedAt: now,
         }
       : {
@@ -299,10 +396,11 @@ export const useReaderStore = defineStore('reader', () => {
           voiceId: voiceId.value,
           rate: rate.value,
           progress: 0,
-          saved: true,
+          saved: false,
           createdAt: now,
           updatedAt: now,
         };
+    markSaved(a, true);
     upsertArticle(a);
     d.savedId = a.id;
     persistDraft();
@@ -320,23 +418,23 @@ export const useReaderStore = defineStore('reader', () => {
     persistDraft();
   }
 
-  /** 播放页里切换当前文章的「已保存」状态，返回切换后的状态 */
+  /** 播放页里切换当前文章的「已保存」状态（保存即公开到首页「大家都在听」），返回切换后的状态 */
   function toggleSavedCurrent(): boolean {
     const a = current.value;
     if (!a) return false;
-    a.saved = !a.saved;
+    markSaved(a, !a.saved);
     a.updatedAt = Date.now();
     saveArticles();
     void pushArticle(a);
     return a.saved;
   }
 
-  /** 首页「已保存」里移除一篇：听过的取消收藏并保留收听记录，没听过的直接删掉 */
+  /** 首页「已保存」里移除一篇：听过的取消收藏（同时从首页公开列表撤下）并保留收听记录，没听过的直接删掉 */
   function removeSaved(id: string): 'unsaved' | 'removed' | null {
     const a = articles.value.find((x) => x.id === id);
     if (!a) return null;
     if ((a.progress || 0) > 0) {
-      a.saved = false;
+      markSaved(a, false);
       a.updatedAt = Date.now();
       saveArticles();
       void pushArticle(a);
@@ -355,7 +453,14 @@ export const useReaderStore = defineStore('reader', () => {
       currentId.value = null;
       saveCurrent();
     }
-    if (loggedIn()) void api.deleteArticle(id).catch(() => undefined);
+    if (loggedIn()) {
+      void api
+        .deleteArticle(id)
+        .catch(() => undefined)
+        .then(() => {
+          if (publicLoaded.value) void loadPublicArticles();
+        });
+    }
   }
 
   // ============================== 播放引擎 ==============================
@@ -1231,8 +1336,9 @@ export const useReaderStore = defineStore('reader', () => {
     voiceSheetOpen, timerSheetOpen, speedSheetOpen,
     // computed
     current, sentences, paragraphs, totalChars, totalSec, progressRatio, voice, timerActive, recent,
+    publicList, publicLoading, publicLoaded,
     // actions
-    sentencesFor, pullFromServer,
+    sentencesFor, pullFromServer, loadPublicArticles, openPublicArticle,
     createDraft, setDraftTitle, setDraftTimer, discardDraft, saveDraft, unsaveDraft, toggleSavedCurrent, removeSaved,
     startReading, openArticle, openFromList,
     play, pause, toggle, next, prev, nextPara, prevPara, seekToSec, seekBy, seekRatio,

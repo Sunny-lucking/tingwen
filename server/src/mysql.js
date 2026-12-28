@@ -46,10 +46,14 @@ const SCHEMA = [
     rate DECIMAL(4,2) NOT NULL DEFAULT 1.00,
     progress_sentence INT NOT NULL DEFAULT 0,
     saved TINYINT(1) NOT NULL DEFAULT 0,
+    is_public TINYINT(1) NOT NULL DEFAULT 0,
+    author_name VARCHAR(60) NOT NULL DEFAULT '',
+    published_at BIGINT NOT NULL DEFAULT 0,
     created_at BIGINT NOT NULL DEFAULT 0,
     updated_at BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (id, user_id),
-    INDEX idx_tw_articles_user (user_id, updated_at)
+    INDEX idx_tw_articles_user (user_id, updated_at),
+    INDEX idx_tw_articles_public (is_public, saved, published_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
@@ -66,6 +70,12 @@ export async function ensureSchema() {
   }
   // v1.2「保存文章」：是否收藏（老库补列）
   await ensureColumn('tw_articles', 'saved', 'saved TINYINT(1) NOT NULL DEFAULT 0 AFTER progress_sentence');
+  // v1.12「保存的文章公开到首页」：公开标记 / 作者名 / 公开时间（老库补列）
+  await ensureColumn('tw_articles', 'is_public', 'is_public TINYINT(1) NOT NULL DEFAULT 0 AFTER saved');
+  await ensureColumn('tw_articles', 'author_name', "author_name VARCHAR(60) NOT NULL DEFAULT '' AFTER is_public");
+  await ensureColumn('tw_articles', 'published_at', 'published_at BIGINT NOT NULL DEFAULT 0 AFTER author_name');
+  // 历史已保存的文章一次性补公开（只补 published_at=0 的存量；之后取消保存不会清 published_at，所以重启不会把已撤下的又公开出来）
+  await getPool().query('UPDATE tw_articles SET is_public = 1, published_at = updated_at WHERE saved = 1 AND published_at = 0');
   await getPool().query('SELECT 1');
   dbReady = true;
 }

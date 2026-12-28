@@ -95,7 +95,7 @@ function openTimer() {
 
 function onToggleSaved() {
   const on = reader.toggleSavedCurrent();
-  toast.push(on ? '已保存到文章库' : '已取消保存', on ? 'success' : 'info');
+  toast.push(on ? '已保存，并公开到首页「大家都在听」' : '已取消保存，已从首页撤下', on ? 'success' : 'info');
 }
 
 function goRecent() {

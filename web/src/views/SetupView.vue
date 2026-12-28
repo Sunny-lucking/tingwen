@@ -68,11 +68,11 @@ function toggleSave() {
   if (!reader.draft) return;
   if (saved.value) {
     reader.unsaveDraft();
-    toast.push('已取消保存', 'info');
+    toast.push('已取消保存，已从首页撤下', 'info');
     return;
   }
   const a = reader.saveDraft();
-  if (a) toast.push('已保存到文章库，可在首页「已保存」里找到', 'success');
+    if (a) toast.push('已保存，并公开到首页「大家都在听」', 'success');
 }
 
 function previewVoice() {

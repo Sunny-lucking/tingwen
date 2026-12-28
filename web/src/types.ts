@@ -31,6 +31,28 @@ export interface Article {
   progress: number;
   /** 是否已收藏（「保存文章」）：保存在文章库里、首页「已保存」可筛出来 */
   saved: boolean;
+  /** v1.12：保存即公开到首页「大家都在听」（所有用户 / 游客可见）；别人公开文章的本地副本为 false */
+  isPublic?: boolean;
+  /** 公开文章的 author 显示名（服务端取登录用户昵称） */
+  authorName?: string;
+  /** 公开时间（毫秒，首次公开时写入；取消再重新保存会刷新） */
+  publishedAt?: number;
+  /** 别人公开文章的本地副本标记：收藏它时不再二次公开（避免首页出现重复条目） */
+  publicCopy?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** 首页「大家都在听」公开文章列表项（不含正文，点开时再取详情） */
+export interface PublicArticle {
+  id: string;
+  title: string;
+  source: string;
+  charCount: number;
+  voiceId: string;
+  rate: number;
+  authorName: string;
+  publishedAt: number;
   createdAt: number;
   updatedAt: number;
 }

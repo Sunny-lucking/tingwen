@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useReaderStore } from '@/stores/reader';
 import { useToastStore } from '@/stores/toast';
 import { SAMPLE_ARTICLE } from '@/lib/samples';
 import { availableVoices, voiceById } from '@/lib/voices';
-import { estSeconds, fmtClock, fmtDurText } from '@/lib/text';
+import { estSeconds, fmtClock, fmtCount, fmtDurText } from '@/lib/text';
 import PasteSheet from '@/components/PasteSheet.vue';
 import type { Article } from '@/types';
 
@@ -96,8 +96,36 @@ function openRecent(a: Article) {
 function removeSaved(it: RecentItem, e: Event) {
   e.stopPropagation();
   const r = reader.removeSaved(it.a.id);
-  if (r === 'unsaved') toast.push('已取消保存，收听记录还在「全部」里', 'info');
+  if (r === 'unsaved') toast.push('已取消保存，已从首页撤下，收听记录还在「全部」里', 'info');
   else if (r === 'removed') toast.push('已移出文章库', 'info');
+}
+
+// 「大家都在听」：进首页就拉一次公开列表（所有人可见，含未登录）
+onMounted(() => {
+  void reader.loadPublicArticles();
+});
+
+/** 打开一篇公开文章：取正文 → 建本地副本 → 直接开始朗读 */
+async function openPublic(p: { id: string; title: string }) {
+  const a = await reader.openPublicArticle(p.id);
+  if (!a) {
+    toast.push('这篇文章已下架或不存在', 'error');
+    return;
+  }
+  void router.push('/player');
+}
+
+/** 公开卡片上的「多久前」 */
+function agoText(ts: number): string {
+  const diff = Date.now() - (ts || 0);
+  if (!ts || diff < 0) return '刚刚';
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return '刚刚';
+  if (min < 60) return `${min} 分钟前`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h} 小时前`;
+  const d = Math.floor(h / 24);
+  return d < 30 ? `${d} 天前` : `${Math.floor(d / 30)} 个月前`;
 }
 </script>
 
@@ -186,12 +214,53 @@ function removeSaved(it: RecentItem, e: Event) {
         <div v-else class="rec-empty">
           <template v-if="tab === 'saved'">
             <p>还没有保存的文章</p>
-            <span>在朗读设置或播放页点「保存文章」，想听的时候随时回来找它</span>
+            <span>在朗读设置或播放页点「保存文章」，保存后会公开到下方「大家都在听」，想听的时候随时回来找它</span>
           </template>
           <template v-else>
             <p>还没有听过文章</p>
             <span>把上面那段文字粘进来，片刻之后就能听到第一个声音</span>
           </template>
+        </div>
+      </section>
+
+      <!-- 首页公开文章（v1.12）：所有人保存的文章都在这里，所有人（含未登录）可见可听 -->
+      <section id="public" class="recent pub">
+        <div class="rec-head">
+          <b>大家都在听</b>
+          <span class="pub-sub">保存的文章会出现在这里，所有人可见</span>
+        </div>
+
+        <div v-if="reader.publicList.length" class="rec-list">
+          <div
+            v-for="(p, i) in reader.publicList"
+            :key="p.id"
+            class="rec pub-rec"
+            role="button"
+            tabindex="0"
+            @click="openPublic(p)"
+            @keydown.enter="openPublic(p)"
+          >
+            <span class="rec-cover" :class="'pub-c' + (i % 4)"><svg class="ic"><use href="#i-doc" /></svg></span>
+            <span class="rec-main">
+              <span class="rec-t">
+                <span class="rec-t-text">{{ p.title }}</span>
+              </span>
+              <span class="rec-m">
+                <span class="pub-author">{{ p.authorName || '读者' }}</span>
+                <i class="rec-voice" :class="'v-' + voiceById(p.voiceId).tone">{{ voiceById(p.voiceId).name }}</i>
+                <span class="num">{{ fmtCount(p.charCount) }} 字 · 约 {{ fmtDurText(estSeconds(p.charCount, p.rate)) }}</span>
+                <span class="pub-ago">{{ agoText(p.publishedAt) }}</span>
+              </span>
+            </span>
+            <button class="rec-play" type="button" :aria-label="`收听《${p.title}》`" @click.stop="openPublic(p)">
+              <svg class="ic"><use href="#i-play" /></svg>
+            </button>
+          </div>
+        </div>
+
+        <div v-else class="rec-empty">
+          <p>还没有人公开文章</p>
+          <span>在朗读设置或播放页点「保存文章」，它就会出现在这里，所有人都能听</span>
         </div>
       </section>
     </div>
@@ -564,6 +633,48 @@ function removeSaved(it: RecentItem, e: Event) {
   font-size: 12px;
   color: var(--ink-3);
 }
+
+/* 「大家都在听」公开文章区（v1.12） */
+.pub {
+  padding-bottom: 8px;
+}
+.pub-sub {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  text-align: right;
+  line-height: 1.4;
+}
+.pub .rec-head {
+  margin-top: 26px;
+}
+.pub-author {
+  font-weight: 600;
+  color: var(--ink-2);
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pub-ago {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted);
+}
+.pub .rec-m {
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.pub .rec-m .num {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+/* 公开卡片封面：不抢「我的文章」的配色，用淡色描边款 */
+.pub-c0 { background: #f3f1ff; color: #6b5bd2; }
+.pub-c1 { background: #eef7f2; color: #2e8f69; }
+.pub-c2 { background: #fff4ec; color: #d07a2c; }
+.pub-c3 { background: #eef3ff; color: #4a72c9; }
 
 @media (min-width: 900px) {
   .home {

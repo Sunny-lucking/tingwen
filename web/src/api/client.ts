@@ -1,4 +1,4 @@
-import type { Article } from '@/types';
+import type { Article, PublicArticle } from '@/types';
 
 /** 业务接口统一前缀 /tw/api（Vite 代理到 8793；线上 Nginx 转给听文服务） */
 const API_BASE = '/tw/api';
@@ -47,4 +47,8 @@ export const api = {
   patchProgress: (id: string, body: { progressSentence: number; voiceId: string; rate: number; saved?: boolean; updatedAt: number }) =>
     request<{ ok: boolean }>(`/articles/${encodeURIComponent(id)}/progress`, { method: 'PATCH', body }),
   deleteArticle: (id: string) => request<{ ok: boolean }>(`/articles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // ---- 首页「大家都在听」：所有人（含游客）可见的公开文章 ----
+  listPublicArticles: () => request<{ articles: PublicArticle[] }>('/articles/public'),
+  getPublicArticle: (id: string) => request<{ article: Article }>(`/articles/public/${encodeURIComponent(id)}`),
 };

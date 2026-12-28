@@ -43,6 +43,7 @@
 | 定时关闭 | 5 / 15 / 30 / 60 分钟（各配场景提示）+ 播完本篇 + 不开启 + 自定义（1–180，步进 5）；开启后顶栏倒计时胶囊 + 底部 chip + toast；到点自动暂停并弹「断点卡片」（继续播放 15 分钟 / 今晚就到这） |
 | 读完弹窗 | 自然读完或「播完本篇」到点：本篇已读完 → 再听一遍 / 返回首页 |
 | 断点与同步 | 本地 `localStorage` 保存文章库（最多 30 篇）、音色、语速、断点；登录后与 `tw_articles` 双向合并（同一 id 取 `updatedAt` 较新的一份） |
+| 公开文章（v1.12） | **保存即公开**：登录后点「保存文章」（朗读设置 / 播放页均可）→ 文章出现在首页「大家都在听」区块，**所有人（含未登录游客）可见可听**；卡片显示 标题 / 作者昵称 / 音色 / 字数与时长 / 公开时间；点开自动取正文并按文章原音色从第一句开始朗读（本机生成 `pub_` 前缀副本，不覆盖自己的文章、收藏它也不会二次公开）；取消保存或删除文章即从公开列表撤下；历史已保存的文章发布时一次性补公开 |
 | 锁屏 / 后台续播（v1.4） | 整篇复用同一个 `<audio>`、ended 内同步换源接着播 + 预取 blob；Media Session 元数据 / 播放状态 / 进度条 / 锁屏与耳机按键（播放、暂停、上一段、下一段、±15 秒、拖动进度）；后台定时到点照常暂停弹断点卡；PWA manifest + 图标可添加到主屏幕 |
 | App 后台播放（v1.8） | 培歌行安卓壳（peigexing-shell 1.4+）：`PlaybackService` 前台服务（mediaPlayback）+ `MediaSession` + `PARTIAL_WAKE_LOCK`，切应用 / 锁屏后继续朗读；通知栏 / 锁屏媒体卡片（标题、音色、上一段 / 播放暂停 / 下一段 / 关闭）；网页经 `PeigexingShell.mediaPlay/mediaPause/mediaMeta/mediaStop` 上报状态，经 `__pgShellMediaCommand` 接收控制指令 |
 | 头部（共享组件） | 小账本同款 `AppHeader`，左上角**培歌行标识**（参考黄金矿工）：珊瑚红方块字标「听」+ 培歌行 + 副标题「听文 · READ ALOUD」（点击回主站）；右侧「最近 N 篇」+ 任意门 + 登录 / 头像（→ 主站 `/me`）；桌面朗读台顶栏左上角同为「听 + 培歌行 + 听文 · 朗读台」 |
@@ -132,9 +133,11 @@ npm run dev                     # server: 8793 + web: 5176
 | GET | `/voices` | 音色列表（公开字段）+ `real`（是否启用真人音色组） |
 | GET | `/tts?voice=&text=[&rate=]` | 合成一句话，返回 `audio/mpeg`（`text` ≤ 200 字）；`rate` 仅慢速档（0.5 ≤ rate < 1，如 0.75）生效，服务端原生慢读（v1.9） |
 | GET | `/articles` | 登录用户的文章（需登录） |
-| PUT | `/articles/:id` | 新建 / 更新文章（幂等，本地 id 为主键） |
-| PATCH | `/articles/:id/progress` | 只更新断点 / 音色 / 语速（播放中节流调用） |
-| DELETE | `/articles/:id` | 删除文章 |
+| GET | `/articles/public` | 首页「大家都在听」公开列表（无需登录；已保存且公开的文章，按 `published_at` 倒序，仅摘要不含正文 / user_id） |
+| GET | `/articles/public/:id` | 公开文章详情（含正文，用于点开朗读；已取消公开 / 删除返回 404） |
+| PUT | `/articles/:id` | 新建 / 更新文章（幂等，本地 id 为主键）；`saved=true` 时默认公开（`is_public=1`、`author_name`=登录昵称、`published_at` 首次公开写入 / 重新公开刷新；`isPublic:false` 可显式不公开） |
+| PATCH | `/articles/:id/progress` | 只更新断点 / 音色 / 语速 / 保存状态（播放中节流调用）；`saved=false` 时同步 `is_public=0` 撤下公开 |
+| DELETE | `/articles/:id` | 删除文章（同步从公开列表消失） |
 
 ### 数据表
 
