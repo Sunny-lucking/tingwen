@@ -1066,6 +1066,21 @@ export const useReaderStore = defineStore('reader', () => {
   /** 壳指令 stop 触发的暂停：不要再回传 mediaPause，避免把刚关掉的原生通知又点亮 */
   let shellStopping = false;
 
+  /**
+   * 锁屏 / 通知栏 / 壳媒体卡片（刘海屏下拉的播放卡片）/ 浏览器 Media Session 的两行文案（v1.13）：
+   * 第一行 = 当前正在朗读的句子（超过 60 字截断加 …），切句即刷新；第二行 = 「音色 · 文章标题」
+   * 这样在系统媒体控制里能直接看到正在读的文案（之前只有文章标题 + 音色）
+   */
+  function mediaLines(): { line1: string; line2: string } {
+    const a = current.value;
+    const s = sentences.value[currentIndex.value];
+    const raw = String(s?.t || a?.title || '听文').trim() || '听文';
+    const line1 = raw.length > 60 ? `${raw.slice(0, 58)}…` : raw;
+    const vName = voiceById(voiceId.value).name;
+    const line2 = a?.title ? `${vName} · ${a.title}` : `${vName} · 听文`;
+    return { line1, line2 };
+  }
+
   function shellBridge(): ShellBridge | null {
     if (typeof window === 'undefined') return null;
     const bridge = (window as unknown as { PeigexingShell?: ShellBridge }).PeigexingShell;
@@ -1080,11 +1095,10 @@ export const useReaderStore = defineStore('reader', () => {
         b.mediaStop?.();
         return;
       }
-      const title = current.value?.title || '听文';
-      const sub = `${voiceById(voiceId.value).name} · 听文`;
-      if (kind === 'play') b.mediaPlay?.(title, sub);
-      else if (kind === 'pause') b.mediaPause?.(title, sub);
-      else b.mediaMeta?.(title, sub);
+      const { line1, line2 } = mediaLines();
+      if (kind === 'play') b.mediaPlay?.(line1, line2);
+      else if (kind === 'pause') b.mediaPause?.(line1, line2);
+      else b.mediaMeta?.(line1, line2);
     } catch {
       /* 壳侧异常不影响网页播放 */
     }
@@ -1188,9 +1202,10 @@ export const useReaderStore = defineStore('reader', () => {
         } catch {
           /* ignore */
         }
+        const { line1, line2 } = mediaLines();
         ms.metadata = new MediaMetadata({
-          title: a?.title || '听文',
-          artist: `${voiceById(voiceId.value).name} · 听文`,
+          title: line1,
+          artist: line2,
           album: a?.source || '听文',
           artwork: art,
         });
