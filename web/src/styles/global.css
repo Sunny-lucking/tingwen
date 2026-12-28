@@ -378,6 +378,19 @@ img { max-width: 100%; display: block; }
 ::-webkit-scrollbar-thumb:hover { background: #c8c8d2; }
 ::-webkit-scrollbar-track { background: transparent; }
 
+/* 朗读页（PlayerView 挂载期间给 html/body 加 .no-page-scrollbar）：页面照常能滚，但不画滚动条 */
+html.no-page-scrollbar,
+body.no-page-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+html.no-page-scrollbar::-webkit-scrollbar,
+body.no-page-scrollbar::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none;
+}
+
 @media (max-width: 640px) {
   input, textarea, select { font-size: 16px; }
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { HeaderActions } from '@peigexing/auth-kit/vue';
 import { useReaderStore } from '@/stores/reader';
@@ -38,6 +38,16 @@ const timerChipText = computed(() => {
   return '定时关闭';
 });
 const showPause = computed(() => reader.playing && !reader.buffering);
+
+// 朗读页不显示滚动条：页面（html/body）与该页的滚动容器都还能滚，只是不画滚动条
+onMounted(() => {
+  document.documentElement.classList.add('no-page-scrollbar');
+  document.body.classList.add('no-page-scrollbar');
+});
+onBeforeUnmount(() => {
+  document.documentElement.classList.remove('no-page-scrollbar');
+  document.body.classList.remove('no-page-scrollbar');
+});
 
 // 当前句滚动到正文卡片可见范围的中部
 const textCard = ref<HTMLElement | null>(null);
@@ -427,6 +437,14 @@ function goRecent() {
   line-height: 1.95;
   color: var(--ink-2);
   scroll-behavior: smooth;
+  /* 正文盒仍可滚动（跟读自动滚到当前句 / 手指滑动），但不显示滚动条 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.pl-text::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 .pl-text p {
   margin: 0;
