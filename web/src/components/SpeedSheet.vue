@@ -46,10 +46,10 @@ const reader = useReaderStore();
   padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
 }
 .big-seg {
-  height: 48px;
   margin-top: 4px;
 }
 .big-seg button {
+  height: 40px;
   font-size: 14.5px;
 }
 .speed-tip {

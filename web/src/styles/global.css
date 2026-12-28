@@ -272,9 +272,10 @@ img { max-width: 100%; display: block; }
 @keyframes toast-out { to { opacity: 0; transform: translateY(8px) scale(0.97); } }
 
 /* ------------------------------ 分段选择（语速） ------------------------------ */
-.seg { display: flex; background: var(--bg-3); border-radius: 999px; padding: 3px; height: 40px; }
+/* 分段选择：4 列网格（语速 8 档自动排成 4×2，手机不挤） */
+.seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; background: var(--bg-3); border-radius: 22px; padding: 3px; }
 .seg button {
-  flex: 1;
+  height: 34px;
   display: grid;
   place-items: center;
   font-size: 12.5px;

@@ -7,7 +7,8 @@ import { previewText, voiceById } from '@/lib/voices';
 import { SEC_PER_CHAR, clamp, genId, parseArticle, sentencesOfParagraphs } from '@/lib/text';
 import type { Article, Draft, PublicArticle, Sentence, TimerPreset } from '@/types';
 
-export const RATE_OPTIONS = [0.75, 1, 1.25, 1.5, 2] as const;
+// v1.14：慢速档补 0.8 / 0.85 / 0.9（都 < 1，走服务端原生慢读）；1.0x 及以上仍由前端 playbackRate 变速
+export const RATE_OPTIONS = [0.75, 0.8, 0.85, 0.9, 1, 1.25, 1.5, 2] as const;
 
 const LS_ARTICLES = 'tw.articles.v1';
 const LS_SETTINGS = 'tw.settings.v1';

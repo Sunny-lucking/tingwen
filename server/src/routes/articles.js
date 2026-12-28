@@ -6,7 +6,8 @@ import { dbReady, query } from '../mysql.js';
 
 export const articlesApi = Router();
 
-const RATES = [0.75, 1, 1.25, 1.5, 2];
+// 与前端 web/src/stores/reader.ts 的 RATE_OPTIONS 保持一致（v1.14 增加 0.8 / 0.85 / 0.9）
+const RATES = [0.75, 0.8, 0.85, 0.9, 1, 1.25, 1.5, 2];
 
 /** 音色 id 是否合法：以 lib/voices.js 当前可用音色表为准（含情感音色、晓萱；启用真人音色时也含 sf_*） */
 function isKnownVoice(id) {
