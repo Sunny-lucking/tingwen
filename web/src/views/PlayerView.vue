@@ -39,32 +39,40 @@ const timerChipText = computed(() => {
 });
 const showPause = computed(() => reader.playing && !reader.buffering);
 
-// 朗读页不显示滚动条：页面（html/body）与该页的滚动容器都还能滚，只是不画滚动条
+// 朗读页页面本身不滚动（.player 锁 100dvh + overflow hidden，内容自适应一屏）；这里仍给 html/body 加类兜底不画页面滚动条
+const textCard = ref<HTMLElement | null>(null);
+
+/** 把当前句滚到正文盒可见范围的中部（正文盒内容超出时盒内滚动，页面不动） */
+function centerCurrent(behavior: ScrollBehavior) {
+  const box = textCard.value;
+  if (!box) return;
+  const el = box.querySelector('.now') as HTMLElement | null;
+  if (!el) return;
+  const target = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2));
+  try {
+    box.scrollTo({ top: target, behavior });
+  } catch {
+    box.scrollTop = target;
+  }
+}
+
 onMounted(() => {
   document.documentElement.classList.add('no-page-scrollbar');
   document.body.classList.add('no-page-scrollbar');
+  // 进来时（含从首页「继续收听」中段续播）先把当前句居中，不用等第一次切句
+  void nextTick(() => centerCurrent('auto'));
 });
 onBeforeUnmount(() => {
   document.documentElement.classList.remove('no-page-scrollbar');
   document.body.classList.remove('no-page-scrollbar');
 });
 
-// 当前句滚动到正文卡片可见范围的中部
-const textCard = ref<HTMLElement | null>(null);
+// 切句时把当前句滚到正文卡片可见范围的中部
 watch(
   () => reader.currentIndex,
   async () => {
     await nextTick();
-    const box = textCard.value;
-    if (!box) return;
-    const el = box.querySelector('.now') as HTMLElement | null;
-    if (!el) return;
-    const target = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2));
-    try {
-      box.scrollTo({ top: target, behavior: 'smooth' });
-    } catch {
-      box.scrollTop = target;
-    }
+    centerCurrent('smooth');
   },
 );
 
@@ -255,9 +263,16 @@ function goRecent() {
 </template>
 
 <style scoped>
+/* 朗读页永远一屏：高度锁死视口（100dvh），页面本身不滚动，内容按剩余空间自适应（正文盒 flex 伸缩） */
 .player {
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   background: #fff;
+  /* 声波球随视口高度缩放（20vh，96–164px），矮屏不挤占正文 */
+  --orb-size: clamp(96px, 20vh, 164px);
 }
 
 /* ---------- 桌面端顶栏（移动端隐藏） ---------- */
@@ -345,9 +360,11 @@ function goRecent() {
 
 /* ---------- 移动端：单列，用 order 排布 ---------- */
 .pl-grid {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  padding-bottom: 30px;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
 }
 .pl-main {
   display: contents;
@@ -361,6 +378,31 @@ function goRecent() {
 .pl-side > *,
 .pl-main > * {
   flex: none;
+}
+
+/* 声波球尺寸跟着 --orb-size 走（圆盘 83%，声波条按比例），矮屏自动变小 */
+.player .orb {
+  width: var(--orb-size);
+  height: var(--orb-size);
+}
+.player .orb .disc {
+  width: 83%;
+  height: 83%;
+}
+.player .orb .disc i {
+  height: calc(var(--orb-size) * 0.268);
+}
+.player .orb .disc i:nth-child(2) {
+  height: calc(var(--orb-size) * 0.39);
+}
+.player .orb .disc i:nth-child(3) {
+  height: calc(var(--orb-size) * 0.476);
+}
+.player .orb .disc i:nth-child(4) {
+  height: calc(var(--orb-size) * 0.341);
+}
+.player .orb .disc i:nth-child(5) {
+  height: calc(var(--orb-size) * 0.232);
 }
 
 .orb {
@@ -431,7 +473,10 @@ function goRecent() {
   border-radius: 18px;
   background: var(--bg-2);
   border: 1px solid var(--line);
-  height: 194px;
+  /* 自适应：占满中间剩余高度（矮屏自动变矮，高屏自动变高），内容超出时盒内滚动到当前句 */
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
   overflow-y: auto;
   font-size: 14.5px;
   line-height: 1.95;
@@ -659,8 +704,30 @@ function goRecent() {
   color: var(--ink-3);
 }
 
+/* 矮屏自适应：收紧纵向间距；很矮时隐藏底部提示、再缩小声波球与按钮 */
+@media (max-height: 740px) {
+  .p-voice { margin-top: 8px; }
+  .pl-title { margin-top: 8px; }
+  .p-prog { margin-top: 8px; }
+  .p-ctrl { margin-top: 4px; }
+  .p-chips { margin-top: 6px; }
+  .p-tip { margin-top: 4px; font-size: 11px; }
+}
+@media (max-height: 620px) {
+  .player { --orb-size: clamp(72px, 17vh, 120px); }
+  .p-tip { display: none; }
+  .pl-title { font-size: 17px; }
+  .p-play { width: 58px; height: 58px; }
+  .p-play .ic { width: 24px; height: 24px; }
+  .p-c { width: 38px; height: 38px; }
+  .p-c.small { width: 42px; height: 42px; }
+}
+
 /* ---------- 桌面端：左正文 + 右播放卡片 ---------- */
 @media (min-width: 1000px) {
+  .player {
+    --orb-size: 164px;
+  }
   .p-nav {
     display: none;
   }
@@ -678,20 +745,28 @@ function goRecent() {
     backdrop-filter: saturate(180%) blur(14px);
   }
   .pl-grid {
+    /* 桌面同样锁一屏：占满顶栏以下的剩余高度，左栏正文自己伸缩/盒内滚动，页面本身不滚 */
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
     display: grid;
     grid-template-columns: minmax(0, 1fr) 372px;
     gap: 44px;
     max-width: 1180px;
     margin: 0 auto;
-    padding: 34px 28px 60px;
-    align-items: start;
+    padding: 34px 28px 24px;
+    align-items: stretch;
   }
   .pl-main {
-    display: block;
+    display: flex;
+    flex-direction: column;
     min-width: 0;
+    min-height: 0;
+    overflow: hidden;
   }
   .pl-head {
     display: block;
+    flex: none;
   }
   .pl-crumb {
     font-size: 12.5px;
@@ -724,7 +799,9 @@ function goRecent() {
     border: none;
     background: transparent;
     height: auto;
-    overflow: visible;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
     font-size: 16px;
     line-height: 2.05;
   }
@@ -736,13 +813,19 @@ function goRecent() {
     flex-direction: column;
     align-items: center;
     align-self: start;
-    position: sticky;
-    top: 88px;
+    max-height: 100%;
+    overflow-y: auto;
+    scrollbar-width: none;
     background: #fff;
     border: 1px solid var(--line);
     border-radius: 26px;
     padding: 22px 22px 20px;
     box-shadow: var(--sh2);
+  }
+  .pl-side::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
   }
   .pl-side .orb {
     margin: 0;
