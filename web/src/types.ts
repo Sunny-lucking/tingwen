@@ -39,6 +39,8 @@ export interface Article {
   publishedAt?: number;
   /** 别人公开文章的本地副本标记：收藏它时不再二次公开（避免首页出现重复条目） */
   publicCopy?: boolean;
+  /** 是否已听完（本地标记：读到最后一句话结束；书架封面显示「听完」角标，回听/跳回前面会清掉） */
+  finished?: boolean;
   createdAt: number;
   updatedAt: number;
 }

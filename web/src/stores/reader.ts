@@ -629,6 +629,12 @@ export const useReaderStore = defineStore('reader', () => {
   function loadCurrent(autoplay: boolean) {
     const s = sentences.value[currentIndex.value];
     if (!s) return;
+    // 又回到前面的句子（回听 / 跳转 / 重听）：清掉「听完」标记
+    const ca = current.value;
+    if (ca?.finished && currentIndex.value < sentences.value.length - 1) {
+      ca.finished = false;
+      saveArticles();
+    }
     wantPlay = autoplay;
     const token = (playToken += 1);
     const el = ensurePlayer();
@@ -673,6 +679,11 @@ export const useReaderStore = defineStore('reader', () => {
       wantPlay = false;
       stopTicker();
       elapsedSec.value = totalSec.value;
+      // 书架封面「听完」角标（本地标记，局域网/本地存储即可）
+      if (current.value && !current.value.finished) {
+        current.value.finished = true;
+        saveArticles();
+      }
       persistProgress();
       // 读完了就结束本轮：不管哪种定时模式都清掉，避免暂停后定时还在空转
       if (timerMode.value !== 'off') clearTimerState();

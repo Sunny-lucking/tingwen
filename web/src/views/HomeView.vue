@@ -24,7 +24,55 @@ interface RecentItem {
   voiceName: string;
   voiceTone: string;
   pct: number;
+  finished: boolean;
   timeText: string;
+  cover: CoverInfo;
+}
+
+// ============================== 书架：给每篇文章生成一张「书封」 ==============================
+interface CoverInfo {
+  cls: string;
+  style: Record<string, string>;
+  /** 竖排版式用：书名取前 7 个字 */
+  shortTitle: string;
+  /** 封面上显示的书名（竖排版用短书名，其余用完整标题 CSS 截断） */
+  title: string;
+  glyph: string;
+}
+
+/** 8 套书封配色（渐变底 + 墨色），按文章 id 哈希稳定取一套；同一篇每次打开封面一样 */
+const COVER_THEMES = [
+  { bg: 'linear-gradient(155deg, #ff8d7a 0%, #ff2b4e 100%)', ink: '#fff' },
+  { bg: 'linear-gradient(155deg, #41506b 0%, #1b2230 100%)', ink: '#f3e9d2' },
+  { bg: 'linear-gradient(155deg, #8fc1a9 0%, #2f6b55 100%)', ink: '#fffbe9' },
+  { bg: 'linear-gradient(155deg, #f3c77d 0%, #c9772f 100%)', ink: '#fffaf0' },
+  { bg: 'linear-gradient(155deg, #c9adea 0%, #6a4b9e 100%)', ink: '#fff' },
+  { bg: 'linear-gradient(155deg, #a2d2ec 0%, #3d7ea6 100%)', ink: '#fff' },
+  { bg: 'linear-gradient(155deg, #f5dcd6 0%, #c08e81 100%)', ink: '#432a22' },
+  { bg: 'linear-gradient(155deg, #5d646e 0%, #24272d 100%)', ink: '#f2ead6' },
+];
+
+function hashStr(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+function coverInfo(title: string, seed: string): CoverInfo {
+  const h = hashStr(`${seed}|${title}`);
+  const theme = COVER_THEMES[h % COVER_THEMES.length];
+  const layout = (h >> 4) % 3; // 0 横排大字 1 竖排线装风 2 居中细字 + 水印
+  const clean = title.replace(/\s+/g, '') || '未命名';
+  const shortTitle = clean.length > 7 ? `${clean.slice(0, 6)}…` : clean;
+  // 封面上的书名：长标题截到 12 字以内（完整标题在封面下方展示）
+  const coverTitle = clean.length > 12 ? `${clean.slice(0, 11)}…` : clean;
+  return {
+    cls: `cv-${layout}`,
+    style: { '--cv-bg': theme.bg, '--cv-ink': theme.ink },
+    shortTitle,
+    title: layout === 1 ? shortTitle : coverTitle,
+    glyph: clean.slice(0, 1),
+  };
 }
 
 const recent = computed<RecentItem[]>(() =>
@@ -38,14 +86,27 @@ const recent = computed<RecentItem[]>(() =>
     const pct = s ? Math.min(1, s.start / chars) : 0;
     const totalSec = estSeconds(a.charCount, a.rate);
     const curSec = Math.round(pct * totalSec);
+    const finished = !!a.finished || pct >= 0.995;
     return {
       a,
       voiceName: v.name,
       voiceTone: v.tone,
       pct,
-      timeText: pct > 0.001 ? `${fmtClock(curSec)} / ${fmtClock(totalSec)}` : `约 ${fmtDurText(totalSec)}`,
+      finished,
+      timeText: finished ? `已听完 · ${fmtClock(totalSec)}` : pct > 0.001 ? `${fmtClock(curSec)} / ${fmtClock(totalSec)}` : `约 ${fmtDurText(totalSec)}`,
+      cover: coverInfo(a.title, a.id),
     };
   }),
+);
+
+/** 公开书架（大家都在听）的展示项：书封 + 音色 + 时长 */
+const pubView = computed(() =>
+  reader.publicList.map((p) => ({
+    p,
+    voice: voiceById(p.voiceId),
+    cover: coverInfo(p.title, p.id),
+    durText: `约 ${fmtDurText(estSeconds(p.charCount, p.rate))}`,
+  })),
 );
 
 function handleText(text: string) {
@@ -128,31 +189,25 @@ function agoText(ts: number): string {
   return d < 30 ? `${d} 天前` : `${Math.floor(d / 30)} 个月前`;
 }
 
-/** 书本目录序号：01、02… */
-function chapterNo(i: number): string {
-  return String(i + 1).padStart(2, '0');
-}
-
 /** 书本页脚：共几篇 · 大约能听多久 */
 const bookMeta = computed(() => {
-  if (!reader.recent.length) return '还是空白的一本';
+  if (!reader.recent.length) return '书架还空着';
   const total = reader.recent.reduce((sum, a) => sum + estSeconds(a.charCount, a.rate || 1), 0);
   const dur = total >= 3600 ? `${Math.floor(total / 3600)} 小时 ${Math.round((total % 3600) / 60)} 分` : fmtDurText(total);
-  return `${reader.recent.length} 篇 · 约 ${dur}`;
+  return `${reader.recent.length} 本 · 约 ${dur}`;
 });
 </script>
 
 <template>
   <main class="home">
     <div class="home-in">
-      <!-- 第 1 页：文章列表，做成一本摊开的朗读本（目录页）；点开任意一篇翻到第 2 页朗读页 -->
       <article class="book">
         <span class="book-spine" aria-hidden="true"></span>
 
         <header class="hero fade-up">
-          <div class="bk-kicker">听文 · 第 1 页 · 目录</div>
+          <div class="bk-kicker">听文 · 第 1 页 · 书架</div>
           <h1>我的朗读本</h1>
-          <p>把文章粘进来，让耳朵替你读；点开一篇，翻到第 2 页就是朗读页</p>
+          <p>把文章收进书架，点开一本封面，翻到第 2 页就是朗读页</p>
         </header>
 
         <div class="feats fade-up">
@@ -179,6 +234,7 @@ const bookMeta = computed(() => {
           <p v-if="pasteHint" class="paste-hint">{{ pasteHint }}</p>
         </section>
 
+        <!-- 我的书架：像书架 App 一样 3 列书封网格，封面下是书名 -->
         <section id="recent" class="recent book-chapter">
           <div class="rec-head">
             <b>我的文章</b>
@@ -192,28 +248,32 @@ const bookMeta = computed(() => {
             </div>
           </div>
 
-          <div v-if="list.length" class="rec-list">
+          <div v-if="list.length" class="shelf">
             <div
-              v-for="(it, i) in list"
+              v-for="it in list"
               :key="it.a.id"
-              class="rec"
+              class="rec shelf-item"
               role="button"
               tabindex="0"
+              :aria-label="`翻开《${it.a.title}》`"
               @click="openRecent(it.a)"
               @keydown.enter="openRecent(it.a)"
             >
-              <span class="rec-no num">{{ chapterNo(i) }}</span>
-              <span class="rec-main">
-                <span class="rec-t">
-                  <svg v-if="it.a.saved" class="rec-mark" aria-hidden="true"><use href="#i-bookmark-fill" /></svg>
-                  <span class="rec-t-text">{{ it.a.title }}</span>
-                  <span class="rec-leader" aria-hidden="true"></span>
-                  <span class="rec-dur num">{{ it.timeText }}</span>
-                </span>
-                <span class="rec-m">
-                  <i class="rec-voice" :class="'v-' + it.voiceTone">{{ it.voiceName }}</i>
-                </span>
-                <span class="rec-bar"><i :style="{ width: Math.round(it.pct * 100) + '%' }"></i></span>
+              <div class="cover" :class="it.cover.cls" :style="it.cover.style" aria-hidden="true">
+                <span class="cv-spine"></span>
+                <span class="cv-glyph">{{ it.cover.glyph }}</span>
+                <span class="cv-title">{{ it.cover.title }}</span>
+                <span class="cv-imprint">听文 · 朗读本</span>
+                <span v-if="it.finished" class="cv-badge">听完</span>
+                <svg v-if="it.a.saved" class="cv-mark" aria-hidden="true"><use href="#i-bookmark-fill" /></svg>
+                <span v-if="it.pct > 0.001 && !it.finished" class="cv-prog"><i :style="{ width: Math.round(it.pct * 100) + '%' }"></i></span>
+              </div>
+              <span class="rec-t">
+                <span class="rec-t-text">{{ it.a.title }}</span>
+              </span>
+              <span class="rec-m">
+                <i class="rec-voice" :class="'v-' + it.voiceTone">{{ it.voiceName }}</i>
+                <span class="num rec-dur">{{ it.timeText }}</span>
               </span>
               <button
                 v-if="tab === 'saved'"
@@ -224,70 +284,65 @@ const bookMeta = computed(() => {
               >
                 移除
               </button>
-              <button class="rec-play" type="button" :aria-label="`收听《${it.a.title}》`" @click.stop="openRecent(it.a)">
-                <svg class="ic"><use href="#i-play" /></svg>
-              </button>
             </div>
           </div>
 
           <div v-else class="rec-empty">
             <template v-if="tab === 'saved'">
-              <p>还没有保存的文章</p>
+              <p>书架这一格还空着</p>
               <span>在朗读设置或播放页点「保存文章」，保存后会公开到下方「大家都在听」，想听的时候随时回来找它</span>
             </template>
             <template v-else>
-              <p>这一页还是空白的</p>
+              <p>书架还是空的</p>
               <span>把上面那段文字粘进来，片刻之后就能听到第一个声音</span>
             </template>
           </div>
         </section>
 
-        <!-- 公开文章（v1.12）：所有人保存的文章都在这里，所有人（含未登录）可见可听 -->
+        <!-- 公开书架（v1.12）：所有人保存的文章都在这里，所有人（含未登录）可见可听 -->
         <section id="public" class="recent pub book-chapter">
           <div class="rec-head">
             <b>大家都在听</b>
-            <span class="pub-sub">所有人的书页 · 所有人可见</span>
+            <span class="pub-sub">所有人的书架 · 所有人可见</span>
           </div>
 
-          <div v-if="reader.publicList.length" class="rec-list">
+          <div v-if="pubView.length" class="shelf">
             <div
-              v-for="(p, i) in reader.publicList"
-              :key="p.id"
-              class="rec pub-rec"
+              v-for="v in pubView"
+              :key="v.p.id"
+              class="rec shelf-item pub-rec"
               role="button"
               tabindex="0"
-              @click="openPublic(p)"
-              @keydown.enter="openPublic(p)"
+              :aria-label="`翻开《${v.p.title}》`"
+              @click="openPublic(v.p)"
+              @keydown.enter="openPublic(v.p)"
             >
-              <span class="rec-no num">{{ chapterNo(i) }}</span>
-              <span class="rec-main">
-                <span class="rec-t">
-                  <span class="rec-t-text">{{ p.title }}</span>
-                  <span class="rec-leader" aria-hidden="true"></span>
-                  <span class="rec-dur num">{{ fmtCount(p.charCount) }} 字</span>
-                </span>
-                <span class="rec-m">
-                  <span class="pub-author">{{ p.authorName || '读者' }}</span>
-                  <i class="rec-voice" :class="'v-' + voiceById(p.voiceId).tone">{{ voiceById(p.voiceId).name }}</i>
-                  <span class="num">约 {{ fmtDurText(estSeconds(p.charCount, p.rate)) }}</span>
-                  <span class="pub-ago">{{ agoText(p.publishedAt) }}</span>
-                </span>
+              <div class="cover" :class="v.cover.cls" :style="v.cover.style" aria-hidden="true">
+                <span class="cv-spine"></span>
+                <span class="cv-glyph">{{ v.cover.glyph }}</span>
+                <span class="cv-title">{{ v.cover.title }}</span>
+                <span class="cv-imprint">{{ v.p.authorName || '读者' }} · 分享</span>
+              </div>
+              <span class="rec-t">
+                <span class="rec-t-text">{{ v.p.title }}</span>
               </span>
-              <button class="rec-play" type="button" :aria-label="`收听《${p.title}》`" @click.stop="openPublic(p)">
-                <svg class="ic"><use href="#i-play" /></svg>
-              </button>
+              <span class="rec-m">
+                <span class="pub-author">{{ v.p.authorName || '读者' }}</span>
+                <i class="rec-voice" :class="'v-' + v.voice.tone">{{ v.voice.name }}</i>
+              </span>
+              <span class="pub-sub2 num">{{ fmtCount(v.p.charCount) }} 字 · {{ v.durText }} · {{ agoText(v.p.publishedAt) }}</span>
             </div>
           </div>
 
           <div v-else class="rec-empty">
-            <p>还没有人公开文章</p>
+            <p>别人的书架还空着</p>
             <span>在朗读设置或播放页点「保存文章」，它就会出现在这里，所有人都能听</span>
           </div>
         </section>
 
         <footer class="book-foot">
           <span class="bk-kicker">— {{ bookMeta }} —</span>
-          <span class="book-foot-hint">点开任意一篇，翻到第 2 页朗读</span>
+          <span class="book-foot-hint">点开任意一本封面，翻到第 2 页朗读</span>
         </footer>
       </article>
     </div>
@@ -297,7 +352,7 @@ const bookMeta = computed(() => {
 </template>
 
 <style scoped>
-/* 首页 = 第 1 页「朗读本」目录：米色纸页 + 书脊 + 衬线标题 + 虚线引导的目录行 */
+/* 首页 = 第 1 页「朗读本」书架：纸页底 + 书脊；文章按书架 App 那样 3 列书封网格排列，封面下是书名 */
 .home {
   --paper: #fffdf8;
   --paper-desk: #f6f1e6;
@@ -474,7 +529,7 @@ const bookMeta = computed(() => {
   text-align: center;
 }
 
-/* ---------- 目录章节 ---------- */
+/* ---------- 书架章节头 ---------- */
 .book-chapter {
   margin-top: 16px;
 }
@@ -530,168 +585,244 @@ const bookMeta = computed(() => {
   opacity: 1;
 }
 
-/* 目录行：序号 + 衬线标题 + 虚线引导 + 时长（像书页目录） */
-.rec-list {
+/* ---------- 书架：3 列书封网格 ---------- */
+.shelf {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 12px;
+  row-gap: 18px;
+  padding-top: 14px;
+}
+.shelf-item {
   display: flex;
   flex-direction: column;
-}
-.rec {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  min-width: 0;
   width: 100%;
-  padding: 12px 4px 10px;
+  padding: 0;
   border: none;
-  border-bottom: 1px dashed #e7dcc8;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s ease;
 }
-.rec:last-child {
-  border-bottom: none;
-}
-.rec:hover {
-  background: rgba(255, 240, 235, 0.55);
-}
-.rec:active {
-  background: rgba(255, 230, 225, 0.65);
-}
-.rec-no {
-  flex: none;
-  width: 28px;
-  font-size: 13.5px;
-  font-weight: 700;
-  color: #b5a184;
-  letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums;
-}
-.rec-main {
-  flex: 1;
-  min-width: 0;
-  display: block;
-}
-.rec-t {
+
+/* 书封：3:4.1 竖版封面，左侧压一道书脊暗边 */
+.cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4.1;
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--cv-bg, #ddd);
+  color: var(--cv-ink, #fff);
+  box-shadow: 0 5px 12px rgba(70, 50, 25, 0.2), 0 1px 2px rgba(70, 50, 25, 0.14);
   display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 15px;
-  font-weight: 600;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 11px 9px 7px 12px;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
 }
-.rec-mark {
-  width: 12px;
-  height: 12px;
-  color: var(--brand);
-  flex: none;
-  transform: translateY(1px);
+.shelf-item:hover .cover,
+.shelf-item:active .cover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 20px rgba(70, 50, 25, 0.24);
 }
-.rec-t-text {
-  min-width: 0;
-  max-width: 82%;
+.cv-spine {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.26), rgba(0, 0, 0, 0));
+  pointer-events: none;
+}
+.cv-glyph {
+  position: absolute;
+  right: -8px;
+  bottom: -16px;
+  font-family: var(--serif);
+  font-size: 88px;
+  line-height: 1;
+  font-weight: 800;
+  opacity: 0.14;
+  pointer-events: none;
+}
+.cv-title {
+  position: relative;
+  z-index: 1;
+  font-family: var(--serif);
+  font-weight: 800;
+  font-size: 13.5px;
+  line-height: 1.36;
+  letter-spacing: 0.02em;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  margin-top: 4px;
+  padding-right: 2px;
+  word-break: break-all;
+}
+.cv-imprint {
+  position: relative;
+  z-index: 1;
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  opacity: 0.72;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-family: var(--serif);
+  padding-top: 6px;
+}
+/* 版式 1：竖排书名（线装书感） */
+.cover.cv-1 {
+  align-items: flex-end;
+  padding-right: 9px;
+  padding-bottom: 8px;
+}
+.cover.cv-1 .cv-title {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  display: block;
+  -webkit-line-clamp: unset;
+  font-size: 15px;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  max-height: 100%;
+  margin-top: 0;
+  padding-right: 0;
+  word-break: normal;
+}
+.cover.cv-1 .cv-imprint {
+  align-self: flex-start;
+  margin-top: auto;
+  padding-top: 0;
+  max-width: 60px;
+}
+.cover.cv-1 .cv-glyph {
+  left: 2px;
+  right: auto;
+  bottom: -8px;
+  font-size: 64px;
+}
+/* 版式 2：顶部细字 + 居中书名 + 大水印 */
+.cover.cv-2 {
+  justify-content: flex-start;
+  padding-top: 16px;
+}
+.cover.cv-2 .cv-title {
+  -webkit-line-clamp: 3;
+  font-size: 13px;
+  text-align: left;
+}
+.cv-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  padding: 2px 7px;
+  border-radius: 0 9px 0 8px;
+  background: #f0a020;
+  color: #fff;
+  font-size: 9px;
   font-weight: 700;
+  letter-spacing: 0.04em;
+  box-shadow: 0 1px 3px rgba(120, 70, 0, 0.25);
+}
+.cv-mark {
+  position: absolute;
+  top: 5px;
+  left: 8px;
+  z-index: 2;
+  width: 13px;
+  height: 13px;
+  color: #fff;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.3));
+}
+.cv-prog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.28);
+}
+.cv-prog i {
+  display: block;
+  height: 100%;
+  background: #fff;
+}
+
+/* 封面下方：书名（最多两行）+ 音色 + 时长 */
+.rec-t {
+  display: block;
+  margin-top: 7px;
+  min-width: 0;
+}
+.rec-t-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
   color: var(--paper-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   transition: color 0.15s ease;
 }
-.rec:hover .rec-t-text {
+.shelf-item:hover .rec-t-text {
   color: var(--brand-dark);
-}
-.rec-leader {
-  flex: 1 1 10px;
-  min-width: 10px;
-  height: 0;
-  align-self: center;
-  border-bottom: 1.6px dotted #cbb999;
-}
-.rec-dur {
-  flex: none;
-  font-size: 11px;
-  color: var(--paper-ink-3);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 .rec-m {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   margin-top: 3px;
-  font-size: 11px;
-  color: var(--paper-ink-3);
   min-width: 0;
+  font-size: 10.5px;
+  color: var(--paper-ink-3);
   font-variant-numeric: tabular-nums;
 }
 .rec-voice {
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 6px;
-  font-size: 10.5px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 9.5px;
   font-weight: 600;
   font-style: normal;
   flex: none;
 }
-.rec-bar {
-  display: block;
-  height: 3px;
-  border-radius: 2px;
-  background: #efe5d3;
-  margin-top: 6px;
+.rec-dur {
+  min-width: 0;
   overflow: hidden;
-}
-.rec-bar i {
-  display: block;
-  height: 100%;
-  border-radius: 2px;
-  background: linear-gradient(90deg, #ff8d7a, var(--brand));
-  transition: width 0.4s ease;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .rec-remove {
-  flex: none;
-  height: 26px;
-  padding: 0 9px;
+  align-self: flex-start;
+  margin-top: 4px;
+  height: 22px;
+  padding: 0 8px;
   border-radius: 999px;
   background: #f3ebdc;
   color: var(--paper-ink-2);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  transition: background 0.15s ease, color 0.15s ease;
 }
 .rec-remove:hover {
   background: var(--brand-soft);
   color: var(--brand-dark);
 }
-.rec-play {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: var(--brand-soft);
-  color: var(--brand);
-  display: grid;
-  place-items: center;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.rec:hover .rec-play {
-  background: var(--brand);
-  color: #fff;
-}
-.rec-play .ic {
-  width: 13px;
-  height: 13px;
-  margin-left: 1px;
-}
+
 .rec-empty {
   border: 1px dashed #e2d5bd;
   border-radius: 14px;
   padding: 22px 16px;
-  margin-top: 10px;
+  margin-top: 12px;
   text-align: center;
   background: rgba(255, 255, 255, 0.55);
 }
@@ -709,7 +840,7 @@ const bookMeta = computed(() => {
   line-height: 1.7;
 }
 
-/* 「大家都在听」章节 */
+/* 「大家都在听」书架 */
 .pub-sub {
   font-size: 11px;
   color: var(--paper-ink-3);
@@ -719,25 +850,20 @@ const bookMeta = computed(() => {
 .pub-author {
   font-weight: 600;
   color: var(--paper-ink-2);
-  max-width: 96px;
+  max-width: 64px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: none;
 }
-.pub-ago {
-  margin-left: auto;
-  flex: none;
+.pub-sub2 {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
   color: #b3a58d;
-}
-.pub .rec-m {
-  gap: 5px;
   white-space: nowrap;
-}
-.pub .rec-m .num {
   overflow: hidden;
   text-overflow: ellipsis;
-  min-width: 0;
 }
 
 /* 书页脚注 */
@@ -765,6 +891,16 @@ const bookMeta = computed(() => {
   }
   .hero h1 {
     font-size: 31px;
+  }
+  .shelf {
+    column-gap: 18px;
+    row-gap: 22px;
+  }
+  .cover .cv-title {
+    font-size: 14.5px;
+  }
+  .cover.cv-1 .cv-title {
+    font-size: 16px;
   }
 }
 </style>
